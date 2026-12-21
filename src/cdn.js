@@ -109,6 +109,50 @@ async function fetchBlobOne(url, timeoutMs = 12000) {
 }
 
 /**
+ * Fetch a small SFX clip (e.g., real cat meow ~30KB) as an ArrayBuffer via multi-source CDN racing
+ * so WebAudio decodes it once into memory for zero-latency playback on iOS Safari & WeChat.
+ */
+async function fetchBufOne(url, timeoutMs = 9000) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, {
+      mode: url.startsWith('http') ? 'cors' : 'same-origin',
+      signal: ctrl.signal
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const buf = await res.arrayBuffer()
+    if (buf.byteLength < 2000) throw new Error('SFX buffer too small')
+    return buf
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function fetchAudioArrayBuffer(relPath) {
+  if (IS_LOCAL) return fetchBufOne(relPath, 8000)
+  const clean = cleanPath(relPath)
+  const tier1 = [
+    fetchBufOne(relPath, 8000),
+    fetchBufOne(CDN_MIRRORS[0] + clean, 8000)
+  ]
+  let fbTimer = null
+  const tier2 = new Promise((resolve, reject) => {
+    fbTimer = setTimeout(() => {
+      Promise.any([
+        fetchBufOne(CDN_MIRRORS[1] + clean, 8000),
+        fetchBufOne(CDN_MIRRORS[2] + clean, 8000)
+      ]).then(resolve, reject)
+    }, 1500)
+  })
+  try {
+    return await Promise.any([...tier1, tier2])
+  } finally {
+    clearTimeout(fbTimer)
+  }
+}
+
+/**
  * Background-prefetch BGM into an in-memory Blob URL via multi-source CDN racing
  * so mobile 5G WeChat never stutters mid-playback and never blocks initial render.
  */

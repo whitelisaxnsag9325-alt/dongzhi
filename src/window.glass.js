@@ -1,15 +1,15 @@
 import * as THREE from 'three'
 
 /**
- * V5 Hyper-Realistic Tactile Frosted Window Glass Engine (60 FPS on Mobile):
- * - Physical 1/8-res optical frost blur + micro ice-crystal grain + warm indoor window reflection.
- * - Realistic fingertip wiping:
- *   1. Textured fingertip pad strokes (soft center + subtle skin-ridge streaks, never flat circular cutouts).
- *   2. Pushed-aside wet condensation meniscus rim (uWetMap.r) glistening softly along wiped edges.
- *   3. Occasional physical gravity water droplets (uWetMap.g) that bead up along wiped rims, linger briefly,
- *      then slide down the glass leaving thin organic clear teardrop trails!
- *   4. Automatic gentle re-fogging (~3.0 seconds after wiping, wiped strokes slowly re-condense back to the
- *      base frosted glass — while permanently preserving the carved blessing lettering & tree clearing!).
+ * V6 Decoupled Two-Layer Physical Frosted Window Glass Engine (100% Complete Auto-Refog, 60 FPS on Mobile):
+ * - Base fog mask (uBaseMask) holds the permanent frosted condensation, carved calligraphy lettering,
+ *   and organic right-hand tree clearing — NEVER destructively overwritten by user wipes!
+ * - Dynamic wipe mask (uWipeMask, lightweight 640x360 / 384x683) records user fingertip wipes and
+ *   sliding droplet tracks independently; GLSL combines them cleanly via:
+ *       effectiveFog = baseMask * (1.0 - wipeMask)
+ * - Time-grid auto-refog (zero queue truncation! handles wiping 100% of the screen cleanly):
+ *   Every wiped region holds crystal clear for 3.0s, then gently, evenly, and 100% completely
+ *   re-condenses back to zero — guaranteeing ZERO leftover unwiped patches and ZERO damage to lettering!
  */
 
 const HAND_FONT = '"CalligraphySC", "Kaiti SC", "STKaiti", "PingFang SC", cursive, serif'
@@ -17,37 +17,7 @@ const HAND_FONT = '"CalligraphySC", "Kaiti SC", "STKaiti", "PingFang SC", cursiv
 export const DEFAULT_BLESSING = {
   open: '冬至大如年',
   main: '人间小团圆',
-  sub: '岁岁常欢愉',
-  from: ''
-}
-
-export function readBlessingFromUrl() {
-  const params = new URLSearchParams(window.location.search)
-  const clean = (key, fallback, maxLen) => {
-    const raw = params.get(key)
-    if (!raw || !raw.trim()) return fallback
-    return raw.trim().slice(0, maxLen)
-  }
-  return {
-    open: clean('open', DEFAULT_BLESSING.open, 10),
-    main: clean('main', DEFAULT_BLESSING.main, 12),
-    sub: clean('sub', DEFAULT_BLESSING.sub, 20),
-    from: clean('from', DEFAULT_BLESSING.from, 14)
-  }
-}
-
-export function buildShareUrl(blessing) {
-  const url = new URL(window.location.href)
-  url.search = ''
-  if (blessing.open && blessing.open !== DEFAULT_BLESSING.open) url.searchParams.set('open', blessing.open)
-  if (blessing.main && blessing.main !== DEFAULT_BLESSING.main) url.searchParams.set('main', blessing.main)
-  if (blessing.sub && blessing.sub !== DEFAULT_BLESSING.sub) url.searchParams.set('sub', blessing.sub)
-  if (blessing.from && blessing.from.trim()) url.searchParams.set('from', blessing.from.trim())
-  if (!url.searchParams.toString()) {
-    url.searchParams.set('main', blessing.main || DEFAULT_BLESSING.main)
-    url.searchParams.set('sub', blessing.sub || DEFAULT_BLESSING.sub)
-  }
-  return url.toString()
+  sub: '岁岁常欢愉'
 }
 
 function mulberry32(seed) {
@@ -65,7 +35,6 @@ function paintFogMaskBase(ctx, w, h, seed) {
   const rand = mulberry32(seed)
   ctx.clearRect(0, 0, w, h)
 
-  // Soft natural condensation gradient: denser near cold edges, airy in center
   const base = ctx.createRadialGradient(w * 0.56, h * 0.52, w * 0.1, w * 0.45, h * 0.5, w * 0.86)
   base.addColorStop(0.0, 'rgba(255, 255, 255, 0.80)')
   base.addColorStop(0.55, 'rgba(255, 255, 255, 0.90)')
@@ -73,7 +42,6 @@ function paintFogMaskBase(ctx, w, h, seed) {
   ctx.fillStyle = base
   ctx.fillRect(0, 0, w, h)
 
-  // Organic breath-vapor cloudiness variation
   for (let i = 0; i < 40; i++) {
     const cx = rand() * w
     const cy = rand() * h
@@ -224,7 +192,7 @@ function carveSubtleDroplets(ctx, drops) {
   ctx.restore()
 }
 
-export function paintFogMask(canvas, mode, blessing, isPortrait = false) {
+export function paintFogMask(canvas, mode, isPortrait = false) {
   const w = isPortrait ? 768 : 1280
   const h = isPortrait ? 1366 : 720
   canvas.width = w
@@ -236,65 +204,35 @@ export function paintFogMask(canvas, mode, blessing, isPortrait = false) {
 
   if (isPortrait) {
     if (mode === 'opening') {
-      const text = blessing.open || DEFAULT_BLESSING.open
-      if (text.length === 4) {
-        carveCleanFingerText(ctx, text.slice(0, 2), w * 0.37, h * 0.21, 114, -0.06)
-        carveCleanFingerText(ctx, text.slice(2), w * 0.55, h * 0.295, 110, -0.03)
-      } else if (text.length === 5) {
-        // Staggered poetic 2 + 3 layout for "冬至 / 大如年"
-        carveCleanFingerText(ctx, text.slice(0, 2), w * 0.35, h * 0.20, 114, -0.065)
-        carveCleanFingerText(ctx, text.slice(2), w * 0.54, h * 0.292, 104, -0.03)
-      } else {
-        carveCleanFingerText(ctx, text, w * 0.47, h * 0.25, text.length <= 5 ? 96 : 74, -0.05)
-      }
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.35, h * 0.20, 114, -0.065)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.54, h * 0.292, 104, -0.03)
       carveSubtleDroplets(ctx, [
         { x: w * 0.28, y: h * 0.24, len: h * 0.048, w: 4.5, dx: -1 },
         { x: w * 0.67, y: h * 0.326, len: h * 0.055, w: 4.2, dx: 1 }
       ])
     } else {
-      const main = blessing.main || DEFAULT_BLESSING.main
-      const sub = blessing.sub || ''
-      const from = (blessing.from || '').trim()
-      const mainSize = main.length <= 4 ? 108 : main.length === 5 ? 96 : 78
-      const subSize = sub.length <= 5 ? 76 : sub.length <= 8 ? 64 : 52
-      carveCleanFingerText(ctx, main, w * 0.45, h * 0.20, mainSize, -0.045)
-      if (sub) carveCleanFingerText(ctx, sub, w * 0.45, h * 0.282, subSize, -0.022)
-      if (from) carveCleanFingerText(ctx, `— ${from}`, w * 0.48, h * 0.342, 42, -0.015)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.45, h * 0.20, 96, -0.045)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.45, h * 0.282, 74, -0.022)
       carveDelicateHeart(ctx, w * 0.78, h * 0.16, 18, 0.16)
       carveSubtleDroplets(ctx, [
         { x: w * 0.29, y: h * 0.24, len: h * 0.052, w: 4.4, dx: -1 },
-        { x: w * 0.64, y: h * 0.322, len: h * 0.045, w: 4.0, dx: 1 }
+        { x: w * 0.62, y: h * 0.318, len: h * 0.045, w: 4.0, dx: 1 }
       ])
     }
     return
   }
 
-  // Landscape 16:9 (cleanly above left streetlamp & kittens, never overlapping the warm tree)
+  // Landscape 16:9
   if (mode === 'opening') {
-    const text = blessing.open || DEFAULT_BLESSING.open
-    if (text.length === 4) {
-      carveCleanFingerText(ctx, text.slice(0, 2), w * 0.245, h * 0.25, 114, -0.065)
-      carveCleanFingerText(ctx, text.slice(2), w * 0.34, h * 0.38, 110, -0.035)
-    } else if (text.length === 5) {
-      // Staggered poetic 2 + 3 layout for "冬至 / 大如年"
-      carveCleanFingerText(ctx, text.slice(0, 2), w * 0.23, h * 0.24, 114, -0.065)
-      carveCleanFingerText(ctx, text.slice(2), w * 0.335, h * 0.378, 102, -0.03)
-    } else {
-      carveCleanFingerText(ctx, text, w * 0.29, h * 0.315, text.length <= 5 ? 98 : 76, -0.045)
-    }
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.23, h * 0.24, 114, -0.065)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.335, h * 0.378, 102, -0.03)
     carveSubtleDroplets(ctx, [
       { x: w * 0.185, y: h * 0.295, len: h * 0.072, w: 4.4, dx: -1 },
       { x: w * 0.425, y: h * 0.42, len: h * 0.075, w: 4.2, dx: 1 }
     ])
   } else {
-    const main = blessing.main || DEFAULT_BLESSING.main
-    const sub = blessing.sub || ''
-    const from = (blessing.from || '').trim()
-    const mainSize = main.length <= 4 ? 110 : main.length === 5 ? 96 : 80
-    const subSize = sub.length <= 5 ? 74 : sub.length <= 8 ? 62 : 52
-    carveCleanFingerText(ctx, main, w * 0.285, h * 0.242, mainSize, -0.048)
-    if (sub) carveCleanFingerText(ctx, sub, w * 0.31, h * 0.372, subSize, -0.022)
-    if (from) carveCleanFingerText(ctx, `— ${from}`, w * 0.32, h * 0.462, 42, -0.015)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.285, h * 0.242, 96, -0.048)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.31, h * 0.372, 74, -0.022)
     carveDelicateHeart(ctx, w * 0.485, h * 0.165, 18, 0.16)
     carveSubtleDroplets(ctx, [
       { x: w * 0.175, y: h * 0.292, len: h * 0.075, w: 4.4, dx: -1 },
@@ -303,36 +241,46 @@ export function paintFogMask(canvas, mode, blessing, isPortrait = false) {
   }
 }
 
-export function createFrostedWindowGlass(blessing) {
+export function createFrostedWindowGlass() {
   const openCanvas = document.createElement('canvas')
-  const finaleCanvas = document.createElement('canvas')
   const finaleBaseCanvas = document.createElement('canvas')
-  // Dynamic wet-rim & sliding-droplet overlay canvas (R = wet pushed rim, G = sliding bead highlight, B = fingertip texture)
+  // Independent user-wipe mask canvas (Alpha = 0 untouched, 1 wiped crystal-clear) — NEVER damages base lettering!
+  const wipeCanvas = document.createElement('canvas')
+  // Dynamic wet-rim & sliding-droplet specular overlay canvas (R = wet rim, G = droplet head, B = fingertip streak)
   const wetCanvas = document.createElement('canvas')
 
   let isPortrait = window.innerHeight > window.innerWidth * 1.15
-  let latestBlessing = blessing
 
-  function initWetCanvas() {
-    wetCanvas.width = isPortrait ? 384 : 640
-    wetCanvas.height = isPortrait ? 683 : 360
+  // Compact spatial time-grid (NO queue cap! Even wiping 100% of the window refogs 100% completely!)
+  let gridCols = 64
+  let gridRows = 36
+  let wipeTimeGrid = new Float32Array(gridCols * gridRows)
+
+  function initDynamicCanvases() {
+    const ww = isPortrait ? 384 : 640
+    const wh = isPortrait ? 683 : 360
+    wipeCanvas.width = ww
+    wipeCanvas.height = wh
+    wipeCanvas.getContext('2d').clearRect(0, 0, ww, wh)
+
+    wetCanvas.width = ww
+    wetCanvas.height = wh
     const wctx = wetCanvas.getContext('2d')
     wctx.fillStyle = 'rgb(0, 0, 0)'
-    wctx.fillRect(0, 0, wetCanvas.width, wetCanvas.height)
+    wctx.fillRect(0, 0, ww, wh)
+
+    gridCols = isPortrait ? 36 : 64
+    gridRows = isPortrait ? 64 : 36
+    wipeTimeGrid = new Float32Array(gridCols * gridRows)
   }
 
-  function rebuildMasks(targetBlessing) {
-    paintFogMask(openCanvas, 'opening', targetBlessing, isPortrait)
-    paintFogMask(finaleBaseCanvas, 'finale', targetBlessing, isPortrait)
-    finaleCanvas.width = finaleBaseCanvas.width
-    finaleCanvas.height = finaleBaseCanvas.height
-    const fctx = finaleCanvas.getContext('2d')
-    fctx.clearRect(0, 0, finaleCanvas.width, finaleCanvas.height)
-    fctx.drawImage(finaleBaseCanvas, 0, 0)
-    initWetCanvas()
+  function rebuildMasks() {
+    paintFogMask(openCanvas, 'opening', isPortrait)
+    paintFogMask(finaleBaseCanvas, 'finale', isPortrait)
+    initDynamicCanvases()
   }
 
-  rebuildMasks(blessing)
+  rebuildMasks()
 
   const makeTex = (canvas) => {
     const tex = new THREE.CanvasTexture(canvas)
@@ -343,25 +291,25 @@ export function createFrostedWindowGlass(blessing) {
   }
 
   const openTex = makeTex(openCanvas)
-  const finaleTex = makeTex(finaleCanvas)
+  const finaleBaseTex = makeTex(finaleBaseCanvas)
+  const wipeTex = makeTex(wipeCanvas)
   const wetTex = makeTex(wetCanvas)
 
-  // Pre-bake a silky organic fingertip wipe stamp (ZERO per-frame ctx.filter blur -> 60 FPS on every phone!)
+  // Pre-baked soft organic fingertip stamp (white alpha -> painted onto wipeCanvas via source-over, ZERO ctx.filter lag!)
   function createFingertipStamp(size = 128) {
     const c = document.createElement('canvas')
     c.width = c.height = size
     const gctx = c.getContext('2d')
     const r = size * 0.5
-    // Soft feathered outer melt + firmer clear fingertip core
     const grad = gctx.createRadialGradient(r, r, r * 0.08, r, r, r)
-    grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)')
-    grad.addColorStop(0.45, 'rgba(0, 0, 0, 0.80)')
-    grad.addColorStop(0.75, 'rgba(0, 0, 0, 0.36)')
-    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)')
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)')
+    grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.84)')
+    grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.40)')
+    grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)')
     gctx.fillStyle = grad
     gctx.fillRect(0, 0, size, size)
 
-    // Subtle organic fingertip skin-ridge streaks carved slightly into the stamp alpha
+    // Subtle organic skin-ridge micro streaks
     gctx.save()
     gctx.globalCompositeOperation = 'destination-out'
     gctx.strokeStyle = 'rgba(0, 0, 0, 0.22)'
@@ -378,32 +326,35 @@ export function createFrostedWindowGlass(blessing) {
   }
   const fingerStamp = createFingertipStamp(128)
 
-  // Pre-bake a soft feathered water-droplet trail stamp (zero ctx.filter in tick!)
-  function createDropletStamp(size = 32) {
+  // Pre-baked soft droplet trail stamp (white alpha for wipeCanvas)
+  function createSoftDiscStamp(size = 64, coreAlpha = 0.92) {
     const c = document.createElement('canvas')
     c.width = c.height = size
     const dctx = c.getContext('2d')
     const r = size * 0.5
     const g = dctx.createRadialGradient(r, r, 0, r, r, r)
-    g.addColorStop(0.0, 'rgba(0, 0, 0, 0.92)')
-    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.65)')
-    g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)')
+    g.addColorStop(0.0, `rgba(255, 255, 255, ${coreAlpha})`)
+    g.addColorStop(0.55, `rgba(255, 255, 255, ${coreAlpha * 0.65})`)
+    g.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)')
     dctx.fillStyle = g
     dctx.fillRect(0, 0, size, size)
     return c
   }
-  const dropletStamp = createDropletStamp(32)
+  const dropletStamp = createSoftDiscStamp(32, 0.90)
+  const refogEraseStamp = createSoftDiscStamp(64, 1.0)
 
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uMask: { value: openTex },
+      uBaseMask: { value: openTex },
+      uWipeMask: { value: wipeTex },
       uWetMap: { value: wetTex },
       uBlurBg: { value: null },
       uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
       uOpacity: { value: 1.0 },
+      uWipeEnable: { value: 0.0 },
       uTime: { value: 0.0 },
       uSheen: { value: 0.0 }
     },
@@ -415,11 +366,13 @@ export function createFrostedWindowGlass(blessing) {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uMask;
+      uniform sampler2D uBaseMask;
+      uniform sampler2D uWipeMask;
       uniform sampler2D uWetMap;
       uniform sampler2D uBlurBg;
       uniform vec2 uResolution;
       uniform float uOpacity;
+      uniform float uWipeEnable;
       uniform float uTime;
       uniform float uSheen;
       varying vec2 vUv;
@@ -429,21 +382,22 @@ export function createFrostedWindowGlass(blessing) {
       }
 
       void main() {
-        float mask = texture2D(uMask, vUv).a;
-        vec3 wetData = texture2D(uWetMap, vUv).rgb;
-        float wetRimMask = wetData.r;   // pushed-aside condensation film along wipe rim
-        float beadHighlight = wetData.g; // live sliding water-bead specular & lens
-        float fingerRidge = wetData.b;   // subtle organic fingertip skin-ridge streaks
+        float baseMask = texture2D(uBaseMask, vUv).a;
+        float userWipe = texture2D(uWipeMask, vUv).a * uWipeEnable;
+        float mask = baseMask * (1.0 - userWipe);
+
+        vec3 wetData = texture2D(uWetMap, vUv).rgb * uWipeEnable;
+        float wetRimMask = wetData.r;
+        float beadHighlight = wetData.g;
+        float fingerRidge = wetData.b;
 
         float fog = smoothstep(0.025, 0.92, mask);
-        // Keep tiny visible specular even where fog is cleared if a live droplet or wet meniscus sits there!
         float dropletAlpha = clamp(beadHighlight * 0.72 + wetRimMask * 0.22 * (1.0 - fog), 0.0, 0.78);
         float finalAlpha = max(fog, dropletAlpha) * uOpacity;
         if (finalAlpha < 0.004) discard;
 
         vec2 sUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
 
-        // Micro frost crystal grain + delicate wet refraction distortion along wiped rim & sliding beads
         float grain = hash(floor(vUv * vec2(1020.0, 620.0)));
         float fineGrain = hash(floor(vUv * vec2(1580.0, 960.0)));
         vec2 refractShift = (vec2(grain, fineGrain) - 0.5) * (0.0042 * fog + 0.0025 * wetRimMask);
@@ -461,25 +415,20 @@ export function createFrostedWindowGlass(blessing) {
         blurred += texture2D(uBlurBg, clamp(sUv + refractShift + vec2( stepPx.x, -stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
         blurred += texture2D(uBlurBg, clamp(sUv + refractShift + vec2(-stepPx.x, -stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
 
-        // Cool atmospheric winter window mist + subtle cozy warm indoor ambient glow near lower edges
         vec3 mistTint = mix(vec3(0.56, 0.70, 0.86), vec3(0.74, 0.76, 0.84), smoothstep(0.55, 0.0, vUv.y) * 0.35);
         vec3 frostedCol = mix(blurred * 1.14, mistTint, 0.27 + 0.11 * fog);
 
-        // Micro frost crystal shimmer
         frostedCol += (grain - 0.5) * 0.028 * fog;
         frostedCol += (fineGrain - 0.5) * 0.014 * fog;
 
-        // Natural wet condensation meniscus glistening along wiped edges + subtle fingertip streak sheen
         float baseRim = smoothstep(0.06, 0.32, mask) * (1.0 - smoothstep(0.36, 0.74, mask));
         float wetSheen = clamp(baseRim * 0.42 + wetRimMask * 0.55, 0.0, 1.0);
         frostedCol += vec3(0.24, 0.32, 0.42) * wetSheen * 0.48;
         frostedCol += vec3(0.14, 0.20, 0.28) * fingerRidge * 0.22;
 
-        // Live sliding water droplet specular glint (crisp icy-gold glass bead reflection)
         vec3 beadCol = mix(blurred * 1.38 + vec3(0.24, 0.34, 0.46), vec3(0.95, 0.98, 1.0), beadHighlight * 0.55);
         frostedCol = mix(frostedCol, beadCol, clamp(beadHighlight * 0.82, 0.0, 0.85));
 
-        // Subtle diagonal window glass reflection glint
         float diag = vUv.x * 0.72 + vUv.y * 0.36;
         float sweep = exp(-pow((diag - uSheen) / 0.16, 2.0)) * 0.095;
         frostedCol += vec3(0.86, 0.93, 1.0) * sweep * max(fog, wetSheen * 0.5);
@@ -497,26 +446,54 @@ export function createFrostedWindowGlass(blessing) {
   let lastWipePt = null
   let wipeDistAccum = 0
   let clockNow = 0
+  let lastAnyWipeAt = -999
+  let hasActiveWipe = false
 
-  // Auto-refog queue: every wiped stroke starts gently re-condensing back to base fog after 3.0s!
-  const wipeTrail = []
-  // Physical sliding gravity water beads spawned occasionally along wiped condensation rims
   const droplets = []
+  let wipeDirty = false
   let wetDirty = false
-  let fogDirty = false
   let wetFadeAccum = 0
   let refogAccum = 0
+
+  /** Stamp wiped timestamp into every grid cell overlapped by circle (x, y, r) in wipeCanvas coords */
+  function markWipeGrid(x, y, r) {
+    const ww = wipeCanvas.width
+    const wh = wipeCanvas.height
+    const cellW = ww / gridCols
+    const cellH = wh / gridRows
+    const padR = r + Math.max(cellW, cellH) * 0.75
+    const c0 = Math.max(0, Math.floor((x - padR) / cellW))
+    const c1 = Math.min(gridCols - 1, Math.ceil((x + padR) / cellW))
+    const r0 = Math.max(0, Math.floor((y - padR) / cellH))
+    const r1 = Math.min(gridRows - 1, Math.ceil((y + padR) / cellH))
+    const stampTime = Math.max(0.01, clockNow)
+    for (let gy = r0; gy <= r1; gy++) {
+      const cy = (gy + 0.5) * cellH
+      const rowOff = gy * gridCols
+      for (let gx = c0; gx <= c1; gx++) {
+        const cx = (gx + 0.5) * cellW
+        const dx = cx - x
+        const dy = cy - y
+        if (dx * dx + dy * dy <= padR * padR) {
+          wipeTimeGrid[rowOff + gx] = stampTime
+        }
+      }
+    }
+    hasActiveWipe = true
+    lastAnyWipeAt = stampTime
+  }
 
   function syncViewport(camera, aspect, portraitFactor, pixelW, pixelH) {
     material.uniforms.uResolution.value.set(pixelW, pixelH)
     const nextPortrait = aspect < 0.85
     if (nextPortrait !== isPortrait) {
       isPortrait = nextPortrait
-      wipeTrail.length = 0
       droplets.length = 0
-      rebuildMasks(latestBlessing)
+      hasActiveWipe = false
+      rebuildMasks()
       openTex.needsUpdate = true
-      finaleTex.needsUpdate = true
+      finaleBaseTex.needsUpdate = true
+      wipeTex.needsUpdate = true
       wetTex.needsUpdate = true
     }
     const camZ = 10.6 + portraitFactor * 2.2
@@ -531,90 +508,72 @@ export function createFrostedWindowGlass(blessing) {
   function setMode(mode) {
     if (activeMode === mode) return
     activeMode = mode
-    material.uniforms.uMask.value = mode === 'opening' ? openTex : finaleTex
+    material.uniforms.uBaseMask.value = mode === 'opening' ? openTex : finaleBaseTex
+    material.uniforms.uWipeEnable.value = mode === 'finale' ? 1.0 : 0.0
     lastWipePt = null
   }
 
-  function updateBlessing(nextBlessing) {
-    latestBlessing = nextBlessing
-    wipeTrail.length = 0
+  function resetFinaleFog() {
     droplets.length = 0
-    rebuildMasks(nextBlessing)
-    openTex.needsUpdate = true
-    finaleTex.needsUpdate = true
-    wetTex.needsUpdate = true
-  }
-
-  function resetFinaleFog(nextBlessing) {
-    if (nextBlessing) latestBlessing = nextBlessing
-    wipeTrail.length = 0
-    droplets.length = 0
-    paintFogMask(finaleBaseCanvas, 'finale', latestBlessing, isPortrait)
-    finaleCanvas.width = finaleBaseCanvas.width
-    finaleCanvas.height = finaleBaseCanvas.height
-    const fctx = finaleCanvas.getContext('2d')
-    fctx.clearRect(0, 0, finaleCanvas.width, finaleCanvas.height)
-    fctx.drawImage(finaleBaseCanvas, 0, 0)
-    initWetCanvas()
-    finaleTex.needsUpdate = true
+    hasActiveWipe = false
+    lastAnyWipeAt = -999
+    wipeTimeGrid.fill(0)
+    wipeCanvas.getContext('2d').clearRect(0, 0, wipeCanvas.width, wipeCanvas.height)
+    const wctx = wetCanvas.getContext('2d')
+    wctx.fillStyle = 'rgb(0, 0, 0)'
+    wctx.fillRect(0, 0, wetCanvas.width, wetCanvas.height)
+    wipeTex.needsUpdate = true
     wetTex.needsUpdate = true
     lastWipePt = null
   }
 
   function spawnSlidingDroplet(x, y) {
-    if (droplets.length >= 14) return
+    if (droplets.length >= 12) return
     const scale = isPortrait ? 0.88 : 1.0
     droplets.push({
-      x: x + (Math.random() - 0.5) * 26,
-      y: y + 14 + Math.random() * 14,
-      r: (3.2 + Math.random() * 2.6) * scale,
+      x: x + (Math.random() - 0.5) * 14,
+      y: y + 8 + Math.random() * 8,
+      r: (1.9 + Math.random() * 1.4) * scale,
       vy: 0,
-      maxVy: (42 + Math.random() * 58) * scale,
-      waitLeft: 0.18 + Math.random() * 0.36, // brief realistic surface-tension pause before sliding!
+      maxVy: (22 + Math.random() * 30) * scale,
+      waitLeft: 0.18 + Math.random() * 0.34,
       life: 0,
-      maxLife: 2.1 + Math.random() * 2.0,
+      maxLife: 2.0 + Math.random() * 1.8,
       wobbleSeed: Math.random() * Math.PI * 2
     })
   }
 
-  /**
-   * Tactile fingertip pad wipe using pre-baked organic fingertip stamp (ZERO ctx.filter lag, 60 FPS on mobile!),
-   * with pushed wet rim, occasional sliding water beads, and automatic 3-second gentle re-condensation!
-   */
   function wipeAtUv(u, v, isStart = false, speedNorm = 0.35) {
     if (activeMode !== 'finale') return
-    const fctx = finaleCanvas.getContext('2d')
+    const pctx = wipeCanvas.getContext('2d')
     const wctx = wetCanvas.getContext('2d')
-    const fw = finaleCanvas.width
-    const fh = finaleCanvas.height
-    const sx = wetCanvas.width / fw
-    const sy = wetCanvas.height / fh
+    const ww = wipeCanvas.width
+    const wh = wipeCanvas.height
 
-    const x = u * fw
-    const y = (1 - v) * fh
-    const baseR = (isPortrait ? 38 : 42) - speedNorm * 7
+    const x = u * ww
+    const y = (1 - v) * wh
+    const baseR = (isPortrait ? 21 : 23) - speedNorm * 4
 
-    fctx.save()
-    fctx.globalCompositeOperation = 'destination-out'
+    pctx.save()
+    pctx.globalCompositeOperation = 'source-over'
 
     if (isStart || !lastWipePt) {
-      fctx.save()
-      fctx.translate(x, y)
-      fctx.rotate(-0.2)
-      fctx.drawImage(fingerStamp, -baseR, -baseR * 1.12, baseR * 2, baseR * 2.24)
-      fctx.restore()
+      pctx.save()
+      pctx.translate(x, y)
+      pctx.rotate(-0.2)
+      pctx.drawImage(fingerStamp, -baseR, -baseR * 1.12, baseR * 2, baseR * 2.24)
+      pctx.restore()
+      markWipeGrid(x, y, baseR * 1.15)
 
-      // Push subtle wet condensation ring onto wetCanvas (R channel)
       wctx.save()
       wctx.globalCompositeOperation = 'lighter'
       wctx.strokeStyle = 'rgba(145, 0, 36, 0.42)'
-      wctx.lineWidth = Math.max(4, baseR * 0.28 * sx)
+      wctx.lineWidth = Math.max(3, baseR * 0.28)
       wctx.beginPath()
-      wctx.ellipse(x * sx, y * sy, baseR * 0.88 * sx, baseR * 1.02 * sy, -0.2, 0, Math.PI * 2)
+      wctx.ellipse(x, y, baseR * 0.88, baseR * 1.02, -0.2, 0, Math.PI * 2)
       wctx.stroke()
       wctx.restore()
 
-      wipeTrail.push({ x, y, r: baseR * 1.25, born: clockNow, prog: 0 })
       wipeDistAccum = 0
     } else {
       const dx = x - lastWipePt.x
@@ -624,71 +583,53 @@ export function createFrostedWindowGlass(blessing) {
       const nx = segLen > 0.5 ? -dy / segLen : 0
       const ny = segLen > 0.5 ? dx / segLen : 1
 
-      // Stamp organic fingertip along the stroke (ultra-fast drawImage, zero CPU blur!)
       const stampSteps = Math.max(1, Math.min(10, Math.ceil(segLen / (baseR * 0.34))))
       for (let i = 1; i <= stampSteps; i++) {
         const k = i / stampSteps
         const px = lastWipePt.x + dx * k
         const py = lastWipePt.y + dy * k
-        fctx.save()
-        fctx.translate(px, py)
-        fctx.rotate(angle)
-        fctx.drawImage(fingerStamp, -baseR * 1.05, -baseR * 0.92, baseR * 2.1, baseR * 1.84)
-        fctx.restore()
+        pctx.save()
+        pctx.translate(px, py)
+        pctx.rotate(angle)
+        pctx.drawImage(fingerStamp, -baseR * 1.05, -baseR * 0.92, baseR * 2.1, baseR * 1.84)
+        pctx.restore()
+        markWipeGrid(px, py, baseR * 1.15)
       }
 
-      // Pushed-aside wet water film along both outer rims of the finger path (R = rim, B = ridge sheen)
       wctx.save()
       wctx.globalCompositeOperation = 'lighter'
       wctx.lineCap = 'round'
       wctx.strokeStyle = 'rgba(138, 0, 30, 0.32)'
-      wctx.lineWidth = Math.max(3.5, baseR * 0.28 * sx)
+      wctx.lineWidth = Math.max(3, baseR * 0.28)
       for (const side of [-0.78, 0.78]) {
-        const ox = nx * baseR * side * sx
-        const oy = ny * baseR * side * sy
+        const ox = nx * baseR * side
+        const oy = ny * baseR * side
         wctx.beginPath()
-        wctx.moveTo(lastWipePt.x * sx + ox, lastWipePt.y * sy + oy)
-        wctx.lineTo(x * sx + ox, y * sy + oy)
+        wctx.moveTo(lastWipePt.x + ox, lastWipePt.y + oy)
+        wctx.lineTo(x + ox, y + oy)
         wctx.stroke()
       }
       wctx.strokeStyle = 'rgba(0, 0, 96, 0.22)'
-      wctx.lineWidth = Math.max(2, baseR * 0.16 * sx)
+      wctx.lineWidth = Math.max(1.8, baseR * 0.16)
       wctx.beginPath()
-      wctx.moveTo(lastWipePt.x * sx, lastWipePt.y * sy)
-      wctx.lineTo(x * sx, y * sy)
+      wctx.moveTo(lastWipePt.x, lastWipePt.y)
+      wctx.lineTo(x, y)
       wctx.stroke()
       wctx.restore()
 
-      // Register compact refog nodes along stroke (starts gentle re-condensation after 3.0s)
-      const trailSteps = Math.max(1, Math.min(4, Math.ceil(segLen / 42)))
-      for (let i = 1; i <= trailSteps; i++) {
-        const k = i / trailSteps
-        wipeTrail.push({
-          x: lastWipePt.x + dx * k,
-          y: lastWipePt.y + dy * k,
-          r: baseR * 1.32,
-          born: clockNow,
-          prog: 0
-        })
-      }
-      if (wipeTrail.length > 180) {
-        wipeTrail.splice(0, wipeTrail.length - 180)
-      }
-
-      // Occasionally bead up a realistic gravity droplet along the wiped condensation rim!
       wipeDistAccum += segLen
-      if (wipeDistAccum > 58) {
+      if (wipeDistAccum > 32) {
         wipeDistAccum = 0
-        if (Math.random() < 0.68) {
+        if (Math.random() < 0.65) {
           spawnSlidingDroplet(x, y)
         }
       }
     }
 
-    fctx.restore()
+    pctx.restore()
 
     lastWipePt = { x, y }
-    fogDirty = true
+    wipeDirty = true
     wetDirty = true
   }
 
@@ -700,24 +641,21 @@ export function createFrostedWindowGlass(blessing) {
   /**
    * Per-frame physics tick:
    * 1. Animates live gravity water beads sliding down the cold frosted pane.
-   * 2. Gently re-condenses wiped regions back toward finaleBaseCanvas starting 3.0s after wiping!
+   * 2. 100% COMPLETE spatial-grid auto-refogging starting 3.0s after each region is wiped —
+   *    ZERO dropped strokes, ZERO leftover clear holes, ZERO damage to base blessing calligraphy!
    */
   function tick(dt, elapsed) {
     clockNow = elapsed
     if (activeMode !== 'finale') return
 
-    const fw = finaleCanvas.width
-    const fh = finaleCanvas.height
-    const ww = wetCanvas.width
-    const wh = wetCanvas.height
-    const sx = ww / fw
-    const sy = wh / fh
-    const fctx = finaleCanvas.getContext('2d')
+    const ww = wipeCanvas.width
+    const wh = wipeCanvas.height
+    const pctx = wipeCanvas.getContext('2d')
     const wctx = wetCanvas.getContext('2d')
 
-    // 1. Fast clean wet-film & droplet-head decay so sliding beads sparkle at the head without white streaks!
+    // 1. Clean wet-rim & droplet-head decay so droplets sparkle crisply without leaving thick streaks
     wetFadeAccum += dt
-    if (wetFadeAccum > 0.04 && (droplets.length > 0 || wipeTrail.length > 0 || wetDirty)) {
+    if (wetFadeAccum > 0.04 && (droplets.length > 0 || hasActiveWipe || wetDirty)) {
       const fadeAlpha = Math.min(0.42, wetFadeAccum * 1.45)
       wctx.save()
       wctx.globalCompositeOperation = 'source-over'
@@ -728,124 +666,120 @@ export function createFrostedWindowGlass(blessing) {
       wetDirty = true
     }
 
-    // 2. Live sliding water droplets physics
+    // 2. Live sliding gravity water beads
     if (droplets.length > 0) {
-      fctx.save()
-      fctx.globalCompositeOperation = 'destination-out'
-      fctx.lineCap = 'round'
-
+      pctx.save()
+      pctx.globalCompositeOperation = 'source-over'
       wctx.save()
       wctx.globalCompositeOperation = 'lighter'
 
       for (let i = droplets.length - 1; i >= 0; i--) {
         const d = droplets[i]
         d.life += dt
-        const prevX = d.x
-        const prevY = d.y
 
         if (d.waitLeft > 0) {
           d.waitLeft -= dt
         } else {
-          // Gravity acceleration with slight glass surface-tension wobble
-          d.vy = Math.min(d.maxVy, d.vy + 115 * dt)
-          const wobble = Math.sin(d.life * 6.5 + d.wobbleSeed) * 14
+          d.vy = Math.min(d.maxVy, d.vy + 62 * dt)
+          const wobble = Math.sin(d.life * 6.5 + d.wobbleSeed) * 7.5
           d.x += wobble * dt
           d.y += d.vy * dt
 
-          // Carve delicate wet tear-track through the frost using fast stamp (zero ctx.filter!)
           const dr = d.r * 1.25
-          fctx.drawImage(dropletStamp, d.x - dr, d.y - dr, dr * 2, dr * 2)
-
-          // Enqueue droplet track for gentle 3s auto-refog too
-          if (Math.random() < 0.28 && wipeTrail.length < 180) {
-            wipeTrail.push({ x: d.x, y: d.y, r: d.r * 4.5, born: clockNow, prog: 0 })
-          }
-          fogDirty = true
+          pctx.drawImage(dropletStamp, d.x - dr, d.y - dr, dr * 2, dr * 2)
+          markWipeGrid(d.x, d.y, Math.max(8, dr * 2.2))
+          wipeDirty = true
         }
 
-        // Paint crisp delicate crystal teardrop bead head on wetCanvas (G = specular lens, R = tiny rim)
-        const bx = d.x * sx
-        const by = d.y * sy
-        const br = Math.max(1.8, d.r * sx * 0.78)
-        const bg = wctx.createRadialGradient(bx - br * 0.12, by + br * 0.22, 0, bx, by, br * 1.35)
+        const br = Math.max(1.8, d.r * 0.92)
+        const bg = wctx.createRadialGradient(d.x - br * 0.12, d.y + br * 0.22, 0, d.x, d.y, br * 1.35)
         bg.addColorStop(0.0, 'rgba(85, 245, 35, 0.92)')
         bg.addColorStop(0.55, 'rgba(60, 155, 20, 0.48)')
         bg.addColorStop(1.0, 'rgba(0, 0, 0, 0)')
         wctx.fillStyle = bg
         wctx.beginPath()
-        wctx.ellipse(bx, by, br * 1.0, br * 1.32, 0, 0, Math.PI * 2)
+        wctx.ellipse(d.x, d.y, br * 1.0, br * 1.32, 0, 0, Math.PI * 2)
         wctx.fill()
         wetDirty = true
 
-        // Gradually shrink bead as it leaves moisture along the trail
         d.r *= Math.pow(0.92, dt)
-        if (d.life >= d.maxLife || d.y > fh + 16 || d.r < 1.1) {
+        if (d.life >= d.maxLife || d.y > wh + 12 || d.r < 0.75) {
           droplets.splice(i, 1)
         }
       }
 
-      fctx.filter = 'none'
-      fctx.restore()
+      pctx.restore()
       wctx.restore()
     }
 
-    // 3. Automatic gentle re-condensation (~3.0s after wiping, throttled to ~16Hz for silky 60fps on mobile!)
+    // 3. 100% COMPLETE time-grid auto-refogging (every wiped cell gently re-condenses after 3.0s -> 0%)
     refogAccum += dt
-    if (wipeTrail.length > 0 && refogAccum >= 0.06) {
+    if (hasActiveWipe && refogAccum >= 0.05) {
       const rDt = refogAccum
       refogAccum = 0
-      let anyRefogged = false
-      fctx.save()
-      fctx.globalCompositeOperation = 'source-over'
 
-      for (let i = wipeTrail.length - 1; i >= 0; i--) {
-        const item = wipeTrail[i]
-        const age = clockNow - item.born
-        if (age < 3.0) continue
+      const cellW = ww / gridCols
+      const cellH = wh / gridRows
+      const stampR = Math.max(cellW, cellH) * 1.45
+      // Smooth exponential fade over ~4.5s once age >= 3.0s
+      const fadeStep = Math.min(0.24, rDt * 0.92)
 
-        // Smooth organic re-condensation over ~5 seconds after the 3.0s clear pause
-        const stepAlpha = Math.min(0.22, rDt * 0.36)
-        item.prog += stepAlpha
-        const r = item.r
-        const x0 = Math.max(0, Math.floor(item.x - r))
-        const y0 = Math.max(0, Math.floor(item.y - r))
-        const x1 = Math.min(fw, Math.ceil(item.x + r))
-        const y1 = Math.min(fh, Math.ceil(item.y + r))
-        const bw = x1 - x0
-        const bh = y1 - y0
+      let anyRemaining = false
+      let anyErased = false
 
-        if (bw > 2 && bh > 2) {
-          fctx.save()
-          fctx.beginPath()
-          fctx.arc(item.x, item.y, r, 0, Math.PI * 2)
-          fctx.clip()
-          fctx.globalAlpha = stepAlpha
-          fctx.drawImage(finaleBaseCanvas, x0, y0, bw, bh, x0, y0, bw, bh)
-          fctx.restore()
-          anyRefogged = true
-        }
+      pctx.save()
+      pctx.globalCompositeOperation = 'destination-out'
 
-        if (item.prog >= 2.2 || age > 9.5) {
-          if (bw > 2 && bh > 2) {
-            fctx.save()
-            fctx.beginPath()
-            fctx.arc(item.x, item.y, r, 0, Math.PI * 2)
-            fctx.clip()
-            fctx.globalAlpha = 0.65
-            fctx.drawImage(finaleBaseCanvas, x0, y0, bw, bh, x0, y0, bw, bh)
-            fctx.restore()
+      for (let gy = 0; gy < gridRows; gy++) {
+        const rowOff = gy * gridCols
+        const cy = (gy + 0.5) * cellH
+        for (let gx = 0; gx < gridCols; gx++) {
+          const born = wipeTimeGrid[rowOff + gx]
+          if (born <= 0) continue
+
+          const age = clockNow - born
+          if (age < 3.0) {
+            anyRemaining = true
+            continue
           }
-          wipeTrail.splice(i, 1)
+
+          const cx = (gx + 0.5) * cellW
+          pctx.globalAlpha = age >= 7.2 ? 0.65 : fadeStep
+          pctx.drawImage(refogEraseStamp, cx - stampR, cy - stampR, stampR * 2, stampR * 2)
+          anyErased = true
+
+          if (age >= 8.2) {
+            wipeTimeGrid[rowOff + gx] = 0
+          } else {
+            anyRemaining = true
+          }
         }
       }
 
-      fctx.restore()
-      if (anyRefogged) fogDirty = true
+      // Gentle full-canvas guarantee pass once the user has stopped wiping for >= 3.2s
+      // Ensures ZERO stray faint edge pixels can ever remain un-refogged!
+      if (!lastWipePt && droplets.length === 0 && clockNow - lastAnyWipeAt >= 3.2) {
+        pctx.globalAlpha = Math.min(0.18, rDt * 0.48)
+        pctx.fillStyle = '#000000'
+        pctx.fillRect(0, 0, ww, wh)
+        anyErased = true
+      }
+
+      pctx.restore()
+
+      if (!anyRemaining && droplets.length === 0) {
+        // 100% clean final snap back to untouched frosted window
+        pctx.clearRect(0, 0, ww, wh)
+        hasActiveWipe = false
+        wipeDirty = true
+      } else if (anyErased) {
+        wipeDirty = true
+      }
     }
 
-    if (fogDirty) {
-      finaleTex.needsUpdate = true
-      fogDirty = false
+    if (wipeDirty) {
+      wipeTex.needsUpdate = true
+      wipeDirty = false
     }
     if (wetDirty) {
       wetTex.needsUpdate = true
@@ -859,11 +793,17 @@ export function createFrostedWindowGlass(blessing) {
     syncViewport,
     setMode,
     getMode: () => activeMode,
-    updateBlessing,
     resetFinaleFog,
     wipeAtUv,
     endWipe,
-    tick
+    tick,
+    // Debug helper for automated QA verification of 100% complete refogging
+    getWipeCoverage: () => {
+      const data = wipeCanvas.getContext('2d').getImageData(0, 0, wipeCanvas.width, wipeCanvas.height).data
+      let sum = 0
+      for (let i = 3; i < data.length; i += 16) sum += data[i]
+      return sum / (data.length / 16) / 255
+    }
   }
 }
 

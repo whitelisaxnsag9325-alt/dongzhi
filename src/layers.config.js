@@ -1,9 +1,9 @@
 /**
- * V5 Cozy Watercolor 3-Layer 2.5D Immersive Spatial Depth Layout:
- * - Unified storybook watercolor/gouache style across sky, snow, lanterns, kittens, and the 3-layer warm tree!
+ * V5.3 Cozy Watercolor 3-Layer 2.5D Immersive Spatial Depth Layout:
+ * - Versioned filenames (_v5.webp) guarantee instant cache-busting across GitHub Pages,
+ *   jsDelivr domestic CDN mirrors, and iOS Safari!
  * - True 2.5D tree volume: back snowy canopy (z = -1.46) -> solid zero-hole hero warm-lit tree (z = -0.65)
  *   -> uncropped foreground snow-laden boughs with red berries & warm fairy lights (z = +0.22).
- * - Tree trunk rests naturally inside a warm-lit snow mound seamlessly blending into snow_ground (zero clipping!).
  */
 
 export const LAYER_DEFS = [
@@ -21,7 +21,7 @@ export const LAYER_DEFS = [
   },
   {
     id: 'lantern_far',
-    file: './assets/layer_lantern.webp',
+    file: './assets/layer_lantern_v5.webp',
     size: [0.82, 2.9],
     position: [-0.42, -0.54, -1.85],
     rotation: [0, 0.05, 0],
@@ -57,7 +57,7 @@ export const LAYER_DEFS = [
   },
   {
     id: 'tree_back',
-    file: './assets/layer_tree_back.webp',
+    file: './assets/layer_tree_back_v5.webp',
     size: [5.85, 8.38],
     position: [2.28, 0.56, -1.46],
     rotation: [0, -0.05, 0],
@@ -69,7 +69,7 @@ export const LAYER_DEFS = [
   },
   {
     id: 'tree_front',
-    file: './assets/layer_tree_front.webp',
+    file: './assets/layer_tree_front_v5.webp',
     size: [5.42, 8.36],
     position: [2.15, 0.62, -0.65],
     rotation: [0, -0.04, 0],
@@ -81,7 +81,7 @@ export const LAYER_DEFS = [
   },
   {
     id: 'tree_fore',
-    file: './assets/layer_tree_fore.webp',
+    file: './assets/layer_tree_fore_v5.webp',
     size: [3.48, 5.42],
     position: [2.16, 0.24, 0.22],
     rotation: [0, -0.03, 0],
@@ -93,7 +93,7 @@ export const LAYER_DEFS = [
   },
   {
     id: 'lantern_main',
-    file: './assets/layer_lantern.webp',
+    file: './assets/layer_lantern_v5.webp',
     size: [1.14, 4.02],
     position: [-2.45, -0.22, 0.68],
     rotation: [0, 0.08, 0],

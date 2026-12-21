@@ -1,17 +1,23 @@
+import { fetchAudioArrayBuffer } from './cdn.js'
+
 /**
- * Zero-download procedural WebAudio SFX engine for Winter Solstice 2.5D:
- * - Crystalline frost glass chime when blessing calligraphy sweeps across glass
- * - Soft airy whoosh on kinetic camera pass-throughs
- * - Adorable synthesized kitten "meow~" + bell when camera greets cats or user taps them
- * - Warm sparkling arpeggio when tapping the tangyuan bowl or finale reveal
- * - Realistic continuous fingertip-on-frosted-glass rustling friction SFX (velocity-sensitive)
+ * Hybrid WebAudio SFX engine for Winter Solstice 2.5D:
+ * - Authentic real kitten "meow~" sample (meow_real.mp3, ~30KB, multi-CDN preloaded & decoded into RAM)
+ *   for zero-latency synchronized playback with the "喵~" bubble & kitten hop!
+ * - Realistic velocity-sensitive fingertip-on-frosted-glass rustling friction SFX ("沙沙声")
+ * - Crystalline frost glass chime, soft airy whoosh & warm tangyuan sparkle
  */
 
 let ctx = null
 let noiseBuf = null
 let sfxEnabled = true
 
-// Persistent subtle wipe-friction audio graph (created lazily on first wipe)
+// Real cat meow AudioBuffer (decoded lazily once AudioContext is warmed)
+let meowRawBuf = null
+let meowAudioBuf = null
+let meowFetching = false
+
+// Persistent subtle wipe-friction audio graph
 let wipeNodes = null
 let wipeIdleTimer = null
 
@@ -25,13 +31,46 @@ export function setSfxEnabled(on) {
   }
 }
 
+function tryDecodeMeow() {
+  if (!ctx || !meowRawBuf || meowAudioBuf) return
+  try {
+    // Clone ArrayBuffer so decodeAudioData never detaches our cached copy if retried
+    const copy = meowRawBuf.slice(0)
+    const p = ctx.decodeAudioData(
+      copy,
+      (decoded) => {
+        meowAudioBuf = decoded
+      },
+      () => {}
+    )
+    if (p && typeof p.then === 'function') {
+      p.then((decoded) => {
+        meowAudioBuf = decoded
+      }).catch(() => {})
+    }
+  } catch {}
+}
+
+/**
+ * Prefetch the tiny ~30KB real cat meow MP3 in the background (zero boot block).
+ */
+export function preloadRealMeow() {
+  if (meowFetching || meowRawBuf || meowAudioBuf) return
+  meowFetching = true
+  fetchAudioArrayBuffer('./assets/meow_real.mp3')
+    .then((buf) => {
+      meowRawBuf = buf
+      tryDecodeMeow()
+    })
+    .catch(() => {})
+}
+
 export function warmSfx() {
   const AC = window.AudioContext || window.webkitAudioContext
   if (!AC) return
   try {
     if (!ctx) {
       ctx = new AC()
-      // 2.2s smooth pink-tinted white noise buffer for natural organic friction & wind
       const len = Math.ceil(ctx.sampleRate * 2.2)
       noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate)
       const data = noiseBuf.getChannelData(0)
@@ -45,6 +84,7 @@ export function warmSfx() {
       }
     }
     if (sfxEnabled && ctx.state !== 'running') ctx.resume().catch(() => {})
+    tryDecodeMeow()
   } catch {}
 }
 
@@ -55,7 +95,6 @@ function ensureWipeGraph() {
     src.buffer = noiseBuf
     src.loop = true
 
-    // Soft glass frost friction band (~1.6kHz - 3.6kHz) + airy wet finger whisper (~4.8kHz)
     const hp = ctx.createBiquadFilter()
     hp.type = 'highpass'
     hp.frequency.value = 820
@@ -83,10 +122,6 @@ function ensureWipeGraph() {
   } catch {}
 }
 
-/**
- * Velocity-reactive fingertip-on-frosted-glass soft rustle ("沙沙"擦玻璃声).
- * @param {number} speedNorm Normalized finger speed in [0, 1]
- */
 export function updateWipeSound(speedNorm = 0.35) {
   if (!sfxEnabled) return
   warmSfx()
@@ -96,7 +131,6 @@ export function updateWipeSound(speedNorm = 0.35) {
 
   const s = Math.max(0, Math.min(1, speedNorm))
   const now = ctx.currentTime
-  // Whisper-gentle volume curve so it feels tactile and soothing, never harsh
   const targetGain = s > 0.02 ? 0.009 + Math.pow(s, 0.85) * 0.046 : 0.0001
   const targetFreq = 1650 + s * 2250
   const targetLp = 3800 + s * 2800
@@ -172,12 +206,34 @@ export function playGlassChime(grand = false) {
   })
 }
 
-export function playMeow(pitchJitter = 0) {
+/**
+ * Play authentic real kitten meow! Falls back to gentle synthesized meow only if buffer not yet decoded.
+ * @param {number} pitchOffset Slight playback-rate offset (-1..1) so consecutive taps sound lively like twin kittens!
+ */
+export function playMeow(pitchOffset = 0) {
   if (!sfxEnabled) return
   warmSfx()
   if (!ctx) return
   const t = ctx.currentTime
-  const base = 660 + pitchJitter
+
+  if (meowAudioBuf) {
+    try {
+      const src = ctx.createBufferSource()
+      src.buffer = meowAudioBuf
+      // Gentle ±5% natural voice variation between the two cozy kittens
+      src.playbackRate.value = Math.max(0.92, Math.min(1.10, 1.0 + pitchOffset * 0.055))
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.001, t)
+      g.gain.linearRampToValueAtTime(0.68, t + 0.025)
+      src.connect(g)
+      g.connect(ctx.destination)
+      src.start(t)
+      return
+    } catch {}
+  }
+
+  // Fallback gentle synth meow (only if real audio sample is still downloading on ultra-slow network)
+  const base = 660 + pitchOffset * 90
   const dur = 0.30
   const osc = ctx.createOscillator()
   const filter = ctx.createBiquadFilter()
@@ -194,10 +250,6 @@ export function playMeow(pitchJitter = 0) {
   envGain(filter, t, 0.065, 0.024, dur)
   osc.start(t)
   osc.stop(t + dur + 0.05)
-
-  // Tiny crisp collar bell twinkle
-  bellNote(t + 0.03, 1567.98, 0.028, 0.45)
-  bellNote(t + 0.09, 2093.0, 0.025, 0.55)
 }
 
 export function playWarmSparkle() {

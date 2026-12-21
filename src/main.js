@@ -3,15 +3,11 @@ import * as THREE from 'three'
 import gsap from 'gsap'
 import { LAYER_DEFS } from './layers.config.js'
 import { createCameraTour } from './camera.tour.js'
-import {
-  readBlessingFromUrl,
-  buildShareUrl,
-  createFrostedWindowGlass,
-  createMeowTexture
-} from './window.glass.js'
+import { createFrostedWindowGlass, createMeowTexture } from './window.glass.js'
 import { loadTextureWithMirrors, prefetchAudioBlob } from './cdn.js'
 import {
   warmSfx,
+  preloadRealMeow,
   setSfxEnabled,
   playWhoosh,
   playGlassChime,
@@ -27,9 +23,6 @@ const isMobile = /Mobi|Android|iPhone|iPad|MicroMessenger/i.test(navigator.userA
 // Prevent duplicate mount when multiple CDN mirrors resolve concurrently
 const SHOULD_MOUNT = !window.__winterSolsticeMounted
 if (SHOULD_MOUNT) window.__winterSolsticeMounted = true
-
-let currentBlessing = readBlessingFromUrl()
-document.title = `${currentBlessing.open} · 冬夜雾窗里的雪景`
 
 let toastTimer = null
 function showToast(text, duration = 2600) {
@@ -160,7 +153,7 @@ function makeUtilityPoleTexture() {
   return tex
 }
 
-// ---------- Audio Management (Zero Boot Block + Multi-CDN Memory Blob Cache) ----------
+// ---------- Audio Management (Zero Boot Block + Multi-CDN Memory Cache) ----------
 const bgm = $('#bgm')
 const soundBtn = $('#btn-sound')
 let audioWanted = false
@@ -191,7 +184,8 @@ function switchToBlob(url) {
   }
 }
 
-function startBgmPrefetch() {
+function startAudioPrefetch() {
+  preloadRealMeow()
   prefetchAudioBlob('./assets/bgm_winter.mp3')
     .then((blobUrl) => {
       if (!blobUrl) return
@@ -207,7 +201,7 @@ function startBgmPrefetch() {
 }
 
 if (bgm) {
-  bgm.volume = 0.52
+  bgm.volume = 0.50
   for (const ev of ['playing', 'pause', 'error']) bgm.addEventListener(ev, syncSoundUi)
   bgm.addEventListener('ended', () => {
     if (audioWanted) {
@@ -262,7 +256,7 @@ soundBtn?.addEventListener('click', (e) => {
   toggleBgm()
 })
 
-// ---------- Main Ultra-Clean 60-FPS Realistic Scene + 1/8-Res Frosted Blur ----------
+// ---------- Main Ultra-Clean 60-FPS Cozy 2.5D Scene + 1/8-Res Frosted Blur ----------
 async function initScene() {
   await Promise.race([
     document.fonts?.load('400 48px CalligraphySC').catch(() => {}),
@@ -299,7 +293,6 @@ async function initScene() {
 
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
 
-  // Load all static WebP layers in parallel via China-5G multi-CDN racing
   const uniqueFiles = [...new Set(LAYER_DEFS.filter((d) => d.file).map((d) => d.file))]
   const loadedEntries = await Promise.all(
     uniqueFiles.map(async (file) => [file, await loadTextureWithMirrors(THREE, file, maxAniso)])
@@ -328,7 +321,7 @@ async function initScene() {
   }
 
   // Physically-frosted window pane at z = 7.4 bound to our tiny 1/8-res blur render target!
-  const frostedWindow = createFrostedWindowGlass(currentBlessing)
+  const frostedWindow = createFrostedWindowGlass()
   frostedWindow.material.uniforms.uBlurBg.value = blurRT.texture
   scene.add(frostedWindow.mesh)
 
@@ -347,7 +340,6 @@ async function initScene() {
   poleMesh.renderOrder = 3
   scene.add(poleMesh)
 
-  // Delicate, realistic light halos (NO giant neon arcade orbs, NO plastic white tubes!)
   const warmGlowTex = makeSoftDiscTexture([
     [0.0, 'rgba(255, 248, 224, 0.92)'],
     [0.20, 'rgba(255, 224, 156, 0.46)'],
@@ -382,7 +374,7 @@ async function initScene() {
     return sp
   }
 
-  // Natural warm halos on the two streetlamps, cozy warm aura embracing the watercolor tree & star crown
+  // Natural warm halos on the two streetlamps, cozy warm aura embracing the 3-layer watercolor tree & star crown
   const lanternGlowMain = makeSprite(-2.45, 0.78, 0.74, 1.85, 0.68, warmGlowTex)
   const lanternGlowFar = makeSprite(-0.42, 0.18, -1.78, 1.25, 0.48, warmGlowTex)
   const treeWarmAuraCore = makeSprite(2.15, 0.35, -0.92, 6.2, 0.28, warmGlowTex, 0xffcc7a)
@@ -392,7 +384,7 @@ async function initScene() {
   const treeTopGlow = makeSprite(2.15, 4.18, -0.56, 1.65, 0.62, warmGlowTex, 0xffe4a0)
   const treeTopFlare = makeSprite(2.15, 4.18, -0.52, 1.32, 0.64, starFlareTex, 0xfff5d8)
 
-  // Multi-depth warm micro fairy-lights layered across back / mid / foreground boughs for immersive 2.5D depth!
+  // Multi-depth warm micro fairy-lights layered across back / mid / foreground boughs
   const microLights = []
   const microCount = isMobile ? 26 : 38
   const warmPalette = [0xffe7a8, 0xffcf78, 0xfff5dc, 0xffb978]
@@ -404,7 +396,6 @@ async function initScene() {
     const ang = i * 2.39996
     const r = maxR * (0.28 + 0.64 * Math.sqrt(((i * 7) % 11) / 11))
     const planeIdx = i % 3
-    // Keep foreground layer lights mainly on mid-lower boughs where tree_fore sits
     const usePlane = (planeIdx === 2 && u > 0.62) ? 1 : planeIdx
     const x = 2.15 + Math.cos(ang) * r
     const z = depthPlanes[usePlane] + Math.sin(ang) * 0.14
@@ -444,7 +435,7 @@ async function initScene() {
     })
   }
 
-  // Subtle distant soft atmospheric bokeh glows (very restrained & cinematic)
+  // Subtle distant soft atmospheric bokeh glows
   const bokehOrbs = []
   const bokehCount = isMobile ? 10 : 16
   for (let i = 0; i < bokehCount; i++) {
@@ -473,7 +464,7 @@ async function initScene() {
   meowMesh.renderOrder = 16
   scene.add(meowMesh)
 
-  // Natural 3D winter snowfall (fine, quiet, atmospheric snowflakes — zero stiff sticker flakes!)
+  // Natural 3D winter snowfall
   const snowCount = isMobile ? 320 : 520
   const snowPos = new Float32Array(snowCount * 3)
   const snowMeta = new Float32Array(snowCount * 3)
@@ -528,8 +519,8 @@ async function initScene() {
   let catBounce = 0
   let steamBoost = 0
 
-  function spawnPopBurst(origin, kind = 'cat') {
-    const count = kind === 'cat' ? 7 : 9
+  function spawnPopBurst(origin, kind = 'cat', countOverride = null) {
+    const count = countOverride ?? (kind === 'cat' ? 7 : 9)
     for (let i = 0; i < count; i++) {
       const useHeart = kind === 'cat' && i % 2 === 0
       const sp = new THREE.Sprite(
@@ -559,6 +550,16 @@ async function initScene() {
         maxLife: 1.2 + Math.random() * 0.45,
         baseScale: s
       })
+    }
+  }
+
+  // Synchronized kitten "喵~" reaction (used both during camera tour & on user tap!)
+  function triggerKittenMeow(isTourSync = false) {
+    catBounce = isTourSync ? 0.85 : 1.0
+    playMeow(isTourSync ? 0.0 : (Math.random() - 0.5) * 1.4)
+    spawnPopBurst(new THREE.Vector3(-1.82, -1.12, 1.32), 'cat', isTourSync ? 4 : 7)
+    if (!isTourSync) {
+      gsap.fromTo(meowMesh.scale, { x: 1.25, y: 1.25 }, { x: 1.0, y: 1.0, duration: 0.5, ease: 'elastic.out(1, 0.45)' })
     }
   }
 
@@ -595,33 +596,16 @@ async function initScene() {
           spawnPopBurst(new THREE.Vector3(-0.98, -1.85, 1.3), 'tangyuan')
           showToast('热腾腾的冬至汤圆，祝你温暖常伴 ✦', 2400)
         } else {
-          catBounce = 1.0
-          playMeow((Math.random() - 0.5) * 140)
-          spawnPopBurst(new THREE.Vector3(-1.82, -1.12, 1.32), 'cat')
-          gsap.fromTo(meowMesh.scale, { x: 1.25, y: 1.25 }, { x: 1.0, y: 1.0, duration: 0.5, ease: 'elastic.out(1, 0.45)' })
+          triggerKittenMeow(false)
         }
       }
     }
   }
 
-  // ---------- Camera Tour & UI ----------
+  // ---------- Camera Tour & Minimal UI ----------
   const hudBottom = $('#hud-bottom')
   const dragHint = $('#drag-hint')
-  const btnMode = $('#btn-mode')
-  const modeText = $('#mode-text')
   let dragHintTimer = null
-
-  function syncToolUi(tool) {
-    if (tool === 'wipe') {
-      wrap.classList.remove('orbit-mode')
-      btnMode?.classList.add('pill-active')
-      if (modeText) modeText.textContent = '擦玻璃中'
-    } else {
-      wrap.classList.add('orbit-mode')
-      btnMode?.classList.remove('pill-active')
-      if (modeText) modeText.textContent = '3D 观景中'
-    }
-  }
 
   const tour = createCameraTour(camera, renderer.domElement, {
     onViewportUpdate(aspect, portraitFactor, pxW, pxH) {
@@ -632,13 +616,15 @@ async function initScene() {
     },
     onTourComplete() {
       hudBottom?.classList.add('visible')
-      syncToolUi(tour.getInteractTool())
       if (dragHint) {
-        dragHint.textContent = '轻擦磨砂雾窗，几秒后还会慢慢重新起雾 · 轻点小猫有惊喜'
+        dragHint.textContent = '手指轻擦雾玻璃，3秒后自动回雾 · 轻点小猫有惊喜'
         dragHint.classList.add('visible')
       }
       clearTimeout(dragHintTimer)
       dragHintTimer = setTimeout(() => dragHint?.classList.remove('visible'), 5600)
+    },
+    onCatGreet() {
+      triggerKittenMeow(true)
     },
     onSfx(kind) {
       if (kind === 'whoosh') playWhoosh(true)
@@ -665,7 +651,6 @@ async function initScene() {
 
   tour.updateViewport(width, height, dpr)
   tour.setIdleOpening()
-  syncToolUi('wipe')
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth
@@ -681,101 +666,17 @@ async function initScene() {
     if (gate?.classList.contains('hidden')) return
     gate?.classList.add('hidden')
     playBgm()
-    tour.startTour()
+    tour.startTour({ isReplay: false })
   }
   gate?.addEventListener('click', openExperience)
-
-  btnMode?.addEventListener('click', () => {
-    const next = tour.getInteractTool() === 'wipe' ? 'orbit' : 'wipe'
-    tour.setInteractTool(next)
-    syncToolUi(next)
-    showToast(next === 'wipe' ? '已切换：稳稳擦开磨砂雾窗（3秒后自动缓慢回雾）' : '已切换：自由拖拽与双指缩放 3D 雪夜', 2400)
-  })
 
   $('#btn-replay')?.addEventListener('click', () => {
     hudBottom?.classList.remove('visible')
     dragHint?.classList.remove('visible')
-    frostedWindow.resetFinaleFog(currentBlessing)
+    frostedWindow.resetFinaleFog()
     if (audioWanted && bgm && bgm.paused) playBgm()
-    tour.startTour()
-  })
-
-  // Custom Blessing Modal
-  const modal = $('#modal')
-  const inpOpen = $('#inp-open')
-  const inpMain = $('#inp-main')
-  const inpSub = $('#inp-sub')
-  const inpFrom = $('#inp-from')
-
-  function openModal() {
-    if (!modal) return
-    inpOpen.value = currentBlessing.open
-    inpMain.value = currentBlessing.main
-    inpSub.value = currentBlessing.sub
-    inpFrom.value = currentBlessing.from
-    modal.classList.add('open')
-    modal.setAttribute('aria-hidden', 'false')
-  }
-  function closeModal() {
-    if (!modal) return
-    modal.classList.remove('open')
-    modal.setAttribute('aria-hidden', 'true')
-  }
-
-  function applyCustomBlessing() {
-    currentBlessing = {
-      open: inpOpen.value.trim() || '冬至大如年',
-      main: inpMain.value.trim() || '人间小团圆',
-      sub: inpSub.value.trim(),
-      from: inpFrom.value.trim()
-    }
-    frostedWindow.updateBlessing(currentBlessing)
-    document.title = `${currentBlessing.open} · 冬夜雾窗里的雪景`
-    gate?.classList.add('hidden')
-    hudBottom?.classList.add('visible')
-    tour.jumpToShot('4')
-    playGlassChime(false)
-    return buildShareUrl(currentBlessing)
-  }
-
-  async function copyText(str) {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(str)
-      return true
-    }
-    const ta = document.createElement('textarea')
-    ta.value = str
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.focus()
-    ta.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(ta)
-    if (!ok) throw new Error('execCommand copy failed')
-    return true
-  }
-
-  $('#btn-custom')?.addEventListener('click', openModal)
-  $('#modal-close')?.addEventListener('click', closeModal)
-  $('#modal-backdrop')?.addEventListener('click', closeModal)
-  $('#btn-apply-preview')?.addEventListener('click', () => {
-    applyCustomBlessing()
-    closeModal()
-    showToast('已在磨砂雾窗上划好你的字 ✦')
-  })
-  $('#custom-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault()
-    const shareUrl = applyCustomBlessing()
-    try { window.history.replaceState(null, '', shareUrl) } catch {}
-    try {
-      await copyText(shareUrl)
-      closeModal()
-      showToast('专属雾窗链接已复制，发给 TA 吧 ✦', 3200)
-    } catch {
-      closeModal()
-      showToast('雾窗字已更新，可直接复制浏览器地址分享', 3200)
-    }
+    // Generous 3.2s linger on "冬至大如年" opening window when replaying!
+    tour.startTour({ isReplay: true })
   })
 
   const debugShot = new URLSearchParams(window.location.search).get('shot')
@@ -786,7 +687,7 @@ async function initScene() {
   }
   window.__sceneDebug = { tour, frostedWindow, meshes, camera }
 
-  // ---------- Main 60-FPS Render Loop (with ultra-cheap 1/8-res frosted refraction pass) ----------
+  // ---------- Main 60-FPS Render Loop ----------
   const clock = new THREE.Clock()
 
   function animate() {
@@ -810,7 +711,7 @@ async function initScene() {
     treeTopGlow.scale.setScalar(treeTopGlow.userData.baseScale * (0.94 + Math.sin(t * 2.4) * 0.07))
     treeTopFlare.material.rotation = Math.sin(t * 0.7) * 0.16
 
-    // Gentle living breeze sway on the 3-layer watercolor pine tree (subtle phase offset for authentic depth)
+    // Gentle living breeze sway on the 3-layer watercolor pine tree
     if (meshes.tree_back) meshes.tree_back.rotation.z = Math.sin(t * 0.65 + 0.8) * 0.006
     if (meshes.tree_front) meshes.tree_front.rotation.z = Math.sin(t * 0.72) * 0.005
     if (meshes.tree_fore) {
@@ -843,7 +744,6 @@ async function initScene() {
       meowMesh.rotation.z = -0.05 + Math.sin(t * 1.8) * 0.04
     }
 
-    // Subtle micro fairy-light twinkles inside the real spruce tree
     for (let i = 0; i < microLights.length; i++) {
       const fl = microLights[i]
       const tw = 0.42 + 0.58 * Math.sin(t * fl.speed + fl.phase)
@@ -913,7 +813,7 @@ async function initScene() {
   window.__bootOk = true
   $('#loading')?.classList.add('hidden')
   animate()
-  setTimeout(startBgmPrefetch, 120)
+  setTimeout(startAudioPrefetch, 120)
 }
 
 if (SHOULD_MOUNT) {
