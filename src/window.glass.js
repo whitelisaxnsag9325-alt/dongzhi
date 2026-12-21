@@ -1,12 +1,15 @@
 import * as THREE from 'three'
 
 /**
- * Authentic Frosted Winter Window Glass Engine (1:1 Mental Canvas Magic):
- * - Renders a real foggy, condensation-beaded winter window pane placed in 3D space right in front of the camera.
- * - The right side has broad painterly hand-wiped clear strokes revealing the glowing tree outside.
- * - The left side has finger-traced CLEAR strokes carved out of the fog (revealing the dark snowy night behind!),
- *   complete with wet glossy rim refraction, tiny doodles (tangyuan / hearts), and dripping condensation droplets!
- * - Supports live interactive finger-wiping directly on the foggy glass at the finale!
+ * V4 Physically-Inspired Frosted Window Glass Engine (Zero Plastic Look, 60 FPS on Mobile):
+ * - Instead of painting a flat blue transparent sticker with thick white-outlined text,
+ *   we paint an organic condensation mask (R = fog thickness, G = delicate wet refraction edge,
+ *   B = subtle realistic water-bead specular) and blend it in GLSL with a real 1/8-res blurred
+ *   offscreen render of the outdoor winter scene!
+ * - Fogged regions show genuinely soft, out-of-focus frosted glass bokeh of the real tree & lamps outside.
+ * - Finger-traced lettering & the broad right-hand palm wipe dissolve the fog smoothly with ZERO white outline
+ *   and ZERO harsh black vertical sticks, revealing the razor-sharp clear night sky directly through the strokes!
+ * - Live finger wiping erases the fog mask in real time so blurred frosted glass turns crystal clear under your finger!
  */
 
 const HAND_FONT = '"CalligraphySC", "Kaiti SC", "STKaiti", "PingFang SC", cursive, serif'
@@ -47,7 +50,6 @@ export function buildShareUrl(blessing) {
   return url.toString()
 }
 
-// Seeded deterministic PRNG so window condensation droplets stay crisp and never flicker
 function mulberry32(seed) {
   let a = seed >>> 0
   return function () {
@@ -59,405 +61,273 @@ function mulberry32(seed) {
   }
 }
 
-function drawFogBase(ctx, w, h, seed) {
+/**
+ * Paint the condensation fog density canvas (Alpha = fog density 0..1).
+ * Kept completely grayscale/white so the GLSL frosted-glass shader computes authentic optical blur & frost tint!
+ */
+function paintFogMaskBase(ctx, w, h, seed) {
   const rand = mulberry32(seed)
   ctx.clearRect(0, 0, w, h)
 
-  // 1. Soft icy-blue condensation fog base (thicker on the left & edges, dreamy misty skylight tone)
-  const bg = ctx.createLinearGradient(0, 0, w, h)
-  bg.addColorStop(0.0, 'rgba(138, 178, 224, 0.78)')
-  bg.addColorStop(0.42, 'rgba(122, 164, 214, 0.70)')
-  bg.addColorStop(0.78, 'rgba(104, 148, 204, 0.62)')
-  bg.addColorStop(1.0, 'rgba(92, 134, 192, 0.72)')
-  ctx.fillStyle = bg
+  // Soft natural condensation gradient: thicker near cold window perimeter, airy in center
+  const base = ctx.createRadialGradient(w * 0.56, h * 0.52, w * 0.1, w * 0.45, h * 0.5, w * 0.85)
+  base.addColorStop(0.0, 'rgba(255, 255, 255, 0.78)')
+  base.addColorStop(0.55, 'rgba(255, 255, 255, 0.88)')
+  base.addColorStop(1.0, 'rgba(255, 255, 255, 0.96)')
+  ctx.fillStyle = base
   ctx.fillRect(0, 0, w, h)
 
-  // 2. Soft cloudy breath-vapor patches for organic frosted glass depth
-  for (let i = 0; i < 42; i++) {
+  // Organic breath-vapor cloudiness variation (eliminates flat plastic sheet appearance!)
+  for (let i = 0; i < 36; i++) {
     const cx = rand() * w
     const cy = rand() * h
-    const r = (0.09 + rand() * 0.22) * w
+    const r = (0.08 + rand() * 0.22) * Math.max(w, h)
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
-    const bright = rand() > 0.45
-    g.addColorStop(0, bright ? 'rgba(202, 226, 252, 0.16)' : 'rgba(72, 108, 162, 0.14)')
-    g.addColorStop(1, 'rgba(130, 170, 220, 0)')
-    ctx.fillStyle = g
-    ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
-  }
-
-  // 3. Subtle warm amber glow refracted through the foggy glass near bottom-left streetlamp
-  const warmBleed = ctx.createRadialGradient(w * 0.26, h * 0.72, 10, w * 0.26, h * 0.72, w * 0.24)
-  warmBleed.addColorStop(0, 'rgba(255, 222, 160, 0.22)')
-  warmBleed.addColorStop(0.55, 'rgba(218, 192, 172, 0.08)')
-  warmBleed.addColorStop(1, 'rgba(140, 175, 220, 0)')
-  ctx.fillStyle = warmBleed
-  ctx.fillRect(0, 0, w, h)
-
-  // 4. Fine condensation micro-beads sprinkled across the foggy pane
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * w
-    const y = rand() * h
-    const r = 1.2 + rand() * 4.2
-    ctx.fillStyle = `rgba(224, 240, 255, ${0.08 + rand() * 0.14})`
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.fill()
+    if (rand() > 0.45) {
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.14)')
+      g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+    } else {
+      ctx.save()
+      ctx.globalCompositeOperation = 'destination-out'
+      g.addColorStop(0, 'rgba(0, 0, 0, 0.14)')
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)')
+      ctx.fillStyle = g
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+      ctx.restore()
+    }
   }
 }
 
 /**
- * Carve the iconic broad diagonal hand-wiped clear opening on the right half of the glass
- * so the glowing winter tree shines sharply through the fogged pane (1:1 homage to f_01 & f_14!).
+ * Smooth, sweeping organic palm-wipe clearing on the right side for the winter tree
+ * (Ultra-soft wide feathered clearing — zero choppy circular black holes!).
  */
-function carveRightTreeWindow(ctx, w, h) {
+function carveOrganicTreeClearing(ctx, w, h, isPortrait) {
   ctx.save()
   ctx.globalCompositeOperation = 'destination-out'
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
 
-  // Soft feathered wipe passes forming an organic conical clearing over the tree on the right
-  const passes = [
-    { blur: 24, alpha: 0.55, lwScale: 1.18 },
-    { blur: 10, alpha: 0.82, lwScale: 1.02 },
-    { blur: 2, alpha: 0.96, lwScale: 0.90 }
-  ]
+  if (isPortrait) {
+    // Soft broad misty arch clearing around the tree on right & subtle peek on kittens below
+    ctx.filter = 'blur(38px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.96)'
+    ctx.beginPath()
+    ctx.ellipse(w * 0.78, h * 0.54, w * 0.36, h * 0.24, -0.14, 0, Math.PI * 2)
+    ctx.fill()
 
-  // Broad sweeping diagonal hand-wipe strokes across the right tree silhouette
-  const strokes = [
-    [0.64, 0.16, 0.80, 0.12, 0.10],
-    [0.57, 0.29, 0.86, 0.22, 0.13],
-    [0.52, 0.44, 0.91, 0.36, 0.15],
-    [0.47, 0.60, 0.94, 0.51, 0.17],
-    [0.45, 0.76, 0.96, 0.68, 0.18],
-    [0.48, 0.90, 0.96, 0.86, 0.17]
-  ]
+    // Soft secondary hand-wipe sweep connecting toward the warm lamp & kittens
+    ctx.filter = 'blur(42px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.62)'
+    ctx.beginPath()
+    ctx.ellipse(w * 0.34, h * 0.67, w * 0.26, h * 0.11, -0.06, 0, Math.PI * 2)
+    ctx.fill()
+  } else {
+    // Wide natural palm-wipe clearing on right half framing the realistic snowy fir tree seamlessly
+    ctx.filter = 'blur(44px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.97)'
+    ctx.beginPath()
+    ctx.ellipse(w * 0.72, h * 0.54, w * 0.28, h * 0.44, -0.12, 0, Math.PI * 2)
+    ctx.fill()
 
-  for (const p of passes) {
-    ctx.filter = p.blur ? `blur(${p.blur}px)` : 'none'
-    ctx.strokeStyle = `rgba(0, 0, 0, ${p.alpha})`
-    for (const [x0, y0, x1, y1, lw] of strokes) {
-      ctx.lineWidth = h * lw * p.lwScale
-      ctx.beginPath()
-      ctx.moveTo(w * x0, h * y0)
-      ctx.quadraticCurveTo(w * ((x0 + x1) * 0.5), h * ((y0 + y1) * 0.5 - 0.02), w * x1, h * y1)
-      ctx.stroke()
-    }
+    // Extra gentle lower-right sweep so snow ground & base flow effortlessly
+    ctx.filter = 'blur(48px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.74)'
+    ctx.beginPath()
+    ctx.ellipse(w * 0.58, h * 0.78, w * 0.28, h * 0.20, -0.05, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Subtle misty clearing around bottom-left kittens so their cozy faces softly peek through
+    ctx.filter = 'blur(40px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.58)'
+    ctx.beginPath()
+    ctx.ellipse(w * 0.34, h * 0.79, w * 0.15, h * 0.14, 0, 0, Math.PI * 2)
+    ctx.fill()
   }
-
-  // Also lightly wipe a soft peeking patch around the bottom-left kittens so their rosy faces peek through mist!
-  ctx.filter = 'blur(26px)'
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)'
-  ctx.beginPath()
-  ctx.ellipse(w * 0.28, h * 0.81, w * 0.13, h * 0.13, -0.05, 0, Math.PI * 2)
-  ctx.fill()
 
   ctx.filter = 'none'
   ctx.restore()
 }
 
 /**
- * Draw realistic transparent condensation droplets sliding down from wiped strokes!
+ * Carve ultra-clean, soft-edged finger-traced lettering directly out of the fog mask!
+ * NO thick white plastic outline, NO harsh black border — pure natural wiped condensation glass!
  */
-function drawWaterDrips(ctx, drips) {
-  for (const d of drips) {
-    // 1. Carve thin transparent drip trail downward through the fog
-    ctx.save()
-    ctx.globalCompositeOperation = 'destination-out'
-    ctx.lineCap = 'round'
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.86)'
-    ctx.lineWidth = d.w
-    ctx.beginPath()
-    ctx.moveTo(d.x, d.y)
-    ctx.quadraticCurveTo(d.x + (d.sway || 0), d.y + d.len * 0.55, d.x, d.y + d.len)
-    ctx.stroke()
-    // Tear-shaped clear bulb at the tip
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.92)'
-    ctx.beginPath()
-    ctx.ellipse(d.x, d.y + d.len + d.w * 0.4, d.w * 0.82, d.w * 1.15, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
-
-    // 2. Crisp glossy water-meniscus edge highlight on the droplet bulb
-    ctx.save()
-    ctx.strokeStyle = 'rgba(218, 240, 255, 0.55)'
-    ctx.lineWidth = 1.6
-    ctx.beginPath()
-    ctx.ellipse(d.x, d.y + d.len + d.w * 0.4, d.w * 0.82, d.w * 1.15, 0, 0.2, Math.PI * 0.9)
-    ctx.stroke()
-    // Tiny specular catchlight dot
-    ctx.fillStyle = 'rgba(245, 252, 255, 0.82)'
-    ctx.beginPath()
-    ctx.arc(d.x - d.w * 0.25, d.y + d.len + d.w * 0.15, Math.max(1.5, d.w * 0.24), 0, Math.PI * 2)
-    ctx.fill()
-    ctx.restore()
-  }
-}
-
-/**
- * Carve finger-traced transparent lettering into the fogged glass (NO glowing gold card font!):
- * - First carves crisp clear channels out of the condensation fog so the dark snowy sky shows through
- * - Adds a subtle wet water-rim specular edge around the carved finger stroke so it reads clearly & authentically
- */
-function carveFingerText(ctx, text, x, y, fontSize, tiltRad = -0.05) {
+function carveCleanFingerText(ctx, text, x, y, fontSize, tiltRad = -0.05) {
   ctx.save()
   ctx.translate(x, y)
   ctx.rotate(tiltRad)
+  ctx.globalCompositeOperation = 'destination-out'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.font = `400 ${fontSize}px ${HAND_FONT}`
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
 
-  // Subtle wet frost rim around the finger-traced stroke (drawn BEFORE carving interior so only rim remains!)
-  ctx.save()
-  ctx.strokeStyle = 'rgba(214, 236, 255, 0.42)'
-  ctx.lineWidth = Math.max(10, fontSize * 0.14)
-  ctx.strokeText(text, 0, 0)
-  ctx.restore()
-
-  // Deep clear wipe carving completely through the mist layer (shows true dark night sky & tree lights behind!)
-  ctx.save()
-  ctx.globalCompositeOperation = 'destination-out'
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.96)'
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.96)'
-  ctx.lineWidth = Math.max(5, fontSize * 0.065)
+  // Soft outer misty transition (mimics warm fingertip melting surrounding micro-condensation)
+  ctx.filter = 'blur(4.5px)'
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)'
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
+  ctx.lineWidth = Math.max(4, fontSize * 0.055)
   ctx.strokeText(text, 0, 0)
   ctx.fillText(text, 0, 0)
-  ctx.restore()
 
-  // Very subtle dark wet glass edge inside the carved groove for crisp contrast on bright snow/light behind
-  ctx.save()
-  ctx.strokeStyle = 'rgba(12, 26, 58, 0.34)'
-  ctx.lineWidth = Math.max(2.5, fontSize * 0.025)
-  ctx.strokeText(text, 0, 1.5)
-  ctx.restore()
+  // Crisp clear inner glass groove revealing the sharp night sky behind
+  ctx.filter = 'blur(1.2px)'
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.96)'
+  ctx.fillText(text, 0, 0)
 
+  ctx.filter = 'none'
   ctx.restore()
 }
 
-/**
- * Carve cute finger-drawn minimalist doodles right into the foggy glass (heart or cozy tangyuan bowl)
- */
-function carveFingerHeart(ctx, cx, cy, r, tilt = 0.12) {
+function carveDelicateHeart(ctx, cx, cy, r, tilt = 0.14) {
   ctx.save()
   ctx.translate(cx, cy)
   ctx.rotate(tilt)
+  ctx.globalCompositeOperation = 'destination-out'
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
 
   const trace = () => {
     ctx.beginPath()
     ctx.moveTo(0, r * 0.72)
-    ctx.bezierCurveTo(-r * 1.15, 0, -r * 1.1, -r * 0.85, -r * 0.42, -r * 0.88)
+    ctx.bezierCurveTo(-r * 1.12, 0, -r * 1.08, -r * 0.85, -r * 0.42, -r * 0.88)
     ctx.bezierCurveTo(-r * 0.1, -r * 0.9, 0, -r * 0.52, 0, -r * 0.42)
     ctx.bezierCurveTo(0, -r * 0.52, r * 0.1, -r * 0.9, r * 0.42, -r * 0.88)
-    ctx.bezierCurveTo(r * 1.1, -r * 0.85, r * 1.15, 0, 0, r * 0.72)
+    ctx.bezierCurveTo(r * 1.08, -r * 0.85, r * 1.12, 0, 0, r * 0.72)
     ctx.closePath()
   }
 
-  // Wet outer frost ridge
-  ctx.strokeStyle = 'rgba(218, 240, 255, 0.42)'
-  ctx.lineWidth = r * 0.34
+  ctx.filter = 'blur(2.2px)'
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)'
+  ctx.lineWidth = r * 0.24
   trace()
   ctx.stroke()
 
-  // Clear carved finger line
-  ctx.globalCompositeOperation = 'destination-out'
+  ctx.filter = 'blur(0.8px)'
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)'
-  ctx.lineWidth = r * 0.20
-  trace()
-  ctx.stroke()
-  ctx.restore()
-}
-
-function carveFingerTangyuanDoodle(ctx, cx, cy, r, tilt = -0.08) {
-  ctx.save()
-  ctx.translate(cx, cy)
-  ctx.rotate(tilt)
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-
-  const trace = () => {
-    ctx.beginPath()
-    // Cute round bowl arc
-    ctx.arc(0, 0, r * 0.95, 0.08 * Math.PI, 0.92 * Math.PI)
-    ctx.moveTo(-r * 0.92, r * 0.18)
-    ctx.lineTo(r * 0.92, r * 0.18)
-    // Two plump tangyuan bumps peeking out
-    ctx.moveTo(-r * 0.1, r * 0.12)
-    ctx.arc(-r * 0.35, r * 0.06, r * 0.28, Math.PI, 0)
-    ctx.moveTo(r * 0.62, r * 0.12)
-    ctx.arc(r * 0.30, r * 0.04, r * 0.30, Math.PI, 0)
-    // Two playful wavy steam curls
-    ctx.moveTo(-r * 0.24, -r * 0.34)
-    ctx.quadraticCurveTo(-r * 0.42, -r * 0.64, -r * 0.18, -r * 0.92)
-    ctx.moveTo(r * 0.26, -r * 0.32)
-    ctx.quadraticCurveTo(r * 0.46, -r * 0.64, r * 0.20, -r * 0.94)
-  }
-
-  ctx.strokeStyle = 'rgba(218, 240, 255, 0.40)'
-  ctx.lineWidth = r * 0.26
-  trace()
-  ctx.stroke()
-
-  ctx.globalCompositeOperation = 'destination-out'
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.94)'
   ctx.lineWidth = r * 0.15
   trace()
   ctx.stroke()
+  ctx.filter = 'none'
   ctx.restore()
 }
 
 /**
- * Paint Pane 1 (Opening Foggy Window: "冬至快乐" + cute tangyuan doodle + drips)
- * or Pane 2 (Finale Foggy Window: staggered organic "岁寒有你" + quiet "冬至安康" + hearts + drips).
+ * Carve delicate, natural short water-droplet tracks (thin, tapered & subtle — NEVER stiff black sticks!).
  */
-export function paintFoggyWindow(canvas, mode, blessing, isPortrait = false) {
-  const w = isPortrait ? 900 : 1536
-  const h = isPortrait ? 1600 : 864
+function carveSubtleDroplets(ctx, drops) {
+  ctx.save()
+  ctx.globalCompositeOperation = 'destination-out'
+  ctx.lineCap = 'round'
+  for (const d of drops) {
+    // Extremely fine fading trail
+    ctx.filter = 'blur(1.2px)'
+    const g = ctx.createLinearGradient(d.x, d.y, d.x, d.y + d.len)
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.52)')
+    g.addColorStop(0.65, 'rgba(0, 0, 0, 0.35)')
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.85)')
+    ctx.strokeStyle = g
+    ctx.lineWidth = d.w * 0.55
+    ctx.beginPath()
+    ctx.moveTo(d.x, d.y)
+    ctx.bezierCurveTo(d.x - 2, d.y + d.len * 0.35, d.x + 2, d.y + d.len * 0.7, d.x + (d.dx || 0), d.y + d.len)
+    ctx.stroke()
+
+    // Small clear teardrop bead at tip
+    ctx.filter = 'blur(0.6px)'
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.92)'
+    ctx.beginPath()
+    ctx.ellipse(d.x + (d.dx || 0), d.y + d.len + d.w * 0.4, d.w * 0.65, d.w * 0.95, 0, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.filter = 'none'
+  ctx.restore()
+}
+
+export function paintFogMask(canvas, mode, blessing, isPortrait = false) {
+  const w = isPortrait ? 768 : 1280
+  const h = isPortrait ? 1366 : 720
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext('2d')
 
-  drawFogBase(ctx, w, h, mode === 'opening' ? 20261221 : 20261222)
+  paintFogMaskBase(ctx, w, h, mode === 'opening' ? 20261221 : 20261222)
+  carveOrganicTreeClearing(ctx, w, h, isPortrait)
 
   if (isPortrait) {
-    // Portrait 9:16 layout: upper-left fogged pane for finger lettering, mid-right wiped opening for tree,
-    // soft misty peek at bottom-left for the kittens & lamp!
-    ctx.save()
-    ctx.globalCompositeOperation = 'destination-out'
-    ctx.lineCap = 'round'
-    const passes = [
-      { blur: 24, alpha: 0.55, lwScale: 1.18 },
-      { blur: 10, alpha: 0.82, lwScale: 1.02 },
-      { blur: 2, alpha: 0.96, lwScale: 0.90 }
-    ]
-    const strokes = [
-      [0.58, 0.34, 0.94, 0.31, 0.08],
-      [0.48, 0.43, 0.98, 0.39, 0.10],
-      [0.44, 0.53, 0.98, 0.49, 0.11],
-      [0.44, 0.63, 0.98, 0.59, 0.12],
-      [0.46, 0.72, 0.98, 0.69, 0.12]
-    ]
-    for (const p of passes) {
-      ctx.filter = p.blur ? `blur(${p.blur}px)` : 'none'
-      ctx.strokeStyle = `rgba(0, 0, 0, ${p.alpha})`
-      for (const [x0, y0, x1, y1, lw] of strokes) {
-        ctx.lineWidth = h * lw * p.lwScale
-        ctx.beginPath()
-        ctx.moveTo(w * x0, h * y0)
-        ctx.quadraticCurveTo(w * ((x0 + x1) * 0.5), h * ((y0 + y1) * 0.5 - 0.012), w * x1, h * y1)
-        ctx.stroke()
-      }
-    }
-    ctx.filter = 'blur(26px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)'
-    ctx.beginPath()
-    ctx.ellipse(w * 0.28, h * 0.67, w * 0.22, h * 0.085, -0.04, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.filter = 'none'
-    ctx.restore()
-
     if (mode === 'opening') {
       const text = blessing.open || DEFAULT_BLESSING.open
       if (text.length === 4) {
-        carveFingerText(ctx, text.slice(0, 2), w * 0.38, h * 0.20, 128, -0.07)
-        carveFingerText(ctx, text.slice(2), w * 0.56, h * 0.285, 124, -0.04)
+        carveCleanFingerText(ctx, text.slice(0, 2), w * 0.37, h * 0.21, 114, -0.06)
+        carveCleanFingerText(ctx, text.slice(2), w * 0.55, h * 0.295, 110, -0.03)
       } else {
-        carveFingerText(ctx, text, w * 0.48, h * 0.24, text.length <= 5 ? 110 : 84, -0.05)
+        carveCleanFingerText(ctx, text, w * 0.47, h * 0.25, text.length <= 5 ? 98 : 76, -0.05)
       }
-      carveFingerTangyuanDoodle(ctx, w * 0.69, h * 0.165, 30, 0.08)
-      drawWaterDrips(ctx, [
-        { x: w * 0.27, y: h * 0.235, len: h * 0.085, w: 5.8, sway: -2 },
-        { x: w * 0.47, y: h * 0.318, len: h * 0.08, w: 5.2, sway: 2 },
-        { x: w * 0.66, y: h * 0.31, len: h * 0.095, w: 5.4, sway: -2 }
+      carveSubtleDroplets(ctx, [
+        { x: w * 0.29, y: h * 0.245, len: h * 0.048, w: 4.5, dx: -1 },
+        { x: w * 0.62, y: h * 0.328, len: h * 0.055, w: 4.2, dx: 1 }
       ])
     } else {
       const main = blessing.main || DEFAULT_BLESSING.main
       const sub = blessing.sub || ''
       const from = (blessing.from || '').trim()
-      carveFingerText(ctx, main, w * 0.46, h * 0.20, main.length <= 4 ? 120 : 92, -0.06)
-      if (sub) carveFingerText(ctx, sub, w * 0.54, h * 0.288, sub.length <= 6 ? 86 : 62, -0.03)
-      if (from) carveFingerText(ctx, `— ${from}`, w * 0.56, h * 0.35, 46, -0.02)
-      carveFingerHeart(ctx, w * 0.77, h * 0.155, 25, 0.18)
-      carveFingerHeart(ctx, w * 0.20, h * 0.155, 20, -0.2)
-      drawWaterDrips(ctx, [
-        { x: w * 0.32, y: h * 0.235, len: h * 0.09, w: 6.0, sway: -2 },
-        { x: w * 0.54, y: h * 0.32, len: h * 0.08, w: 5.2, sway: 2 },
-        { x: w * 0.76, y: h * 0.18, len: h * 0.055, w: 4.0, sway: 1 }
+      carveCleanFingerText(ctx, main, w * 0.45, h * 0.205, main.length <= 4 ? 108 : 84, -0.05)
+      if (sub) carveCleanFingerText(ctx, sub, w * 0.53, h * 0.29, sub.length <= 6 ? 78 : 56, -0.025)
+      if (from) carveCleanFingerText(ctx, `— ${from}`, w * 0.55, h * 0.35, 42, -0.015)
+      carveDelicateHeart(ctx, w * 0.74, h * 0.165, 20, 0.16)
+      carveSubtleDroplets(ctx, [
+        { x: w * 0.32, y: h * 0.24, len: h * 0.052, w: 4.4, dx: -1 },
+        { x: w * 0.59, y: h * 0.322, len: h * 0.045, w: 4.0, dx: 1 }
       ])
     }
     return
   }
 
-  carveRightTreeWindow(ctx, w, h)
-
+  // Landscape 16:9 (positioned cleanly above the glowing left streetlamp)
   if (mode === 'opening') {
     const text = blessing.open || DEFAULT_BLESSING.open
-    // Effortless staggered diagonal finger-writing with safe margin inside 1.14x overscan & clear above streetlamp
     if (text.length === 4) {
-      carveFingerText(ctx, text.slice(0, 2), w * 0.25, h * 0.28, 134, -0.08)
-      carveFingerText(ctx, text.slice(2), w * 0.34, h * 0.42, 128, -0.045)
+      carveCleanFingerText(ctx, text.slice(0, 2), w * 0.245, h * 0.25, 114, -0.065)
+      carveCleanFingerText(ctx, text.slice(2), w * 0.34, h * 0.38, 110, -0.035)
     } else {
-      const sz = text.length <= 5 ? 118 : 90
-      carveFingerText(ctx, text, w * 0.29, h * 0.35, sz, -0.06)
+      carveCleanFingerText(ctx, text, w * 0.29, h * 0.315, text.length <= 5 ? 102 : 78, -0.045)
     }
-
-    // Playful finger-drawn steaming tangyuan bowl doodle floating neatly beside the strokes
-    carveFingerTangyuanDoodle(ctx, w * 0.40, h * 0.22, 32, 0.08)
-
-    // Authentic condensation droplets running directly down from the wiped letters
-    drawWaterDrips(ctx, [
-      { x: w * 0.195, y: h * 0.33, len: h * 0.14, w: 6.0, sway: -2 },
-      { x: w * 0.295, y: h * 0.47, len: h * 0.13, w: 5.2, sway: 2 },
-      { x: w * 0.395, y: h * 0.46, len: h * 0.14, w: 5.6, sway: -2 }
+    carveSubtleDroplets(ctx, [
+      { x: w * 0.195, y: h * 0.305, len: h * 0.072, w: 4.4, dx: -1 },
+      { x: w * 0.39, y: h * 0.42, len: h * 0.075, w: 4.2, dx: 1 }
     ])
   } else {
-    // Finale Pane: safely inset from left edge & well above the glowing left streetlamp!
     const main = blessing.main || DEFAULT_BLESSING.main
     const sub = blessing.sub || ''
     const from = (blessing.from || '').trim()
-
-    const mainSize = main.length <= 4 ? 128 : main.length <= 7 ? 102 : 82
-    carveFingerText(ctx, main, w * 0.29, h * 0.29, mainSize, -0.07)
-
-    if (sub) {
-      const subSize = sub.length <= 6 ? 88 : sub.length <= 12 ? 66 : 52
-      carveFingerText(ctx, sub, w * 0.31, h * 0.43, subSize, -0.035)
-    }
-
-    if (from) {
-      carveFingerText(ctx, `— ${from}`, w * 0.33, h * 0.54, 46, -0.02)
-    }
-
-    // Playful finger-drawn hearts just like Mental Canvas f_14.jpg!
-    carveFingerHeart(ctx, w * 0.45, h * 0.215, 25, 0.18)
-    carveFingerHeart(ctx, w * 0.15, h * 0.215, 20, -0.22)
-
-    // Condensation water trails dripping organically down from the carved strokes
-    drawWaterDrips(ctx, [
-      { x: w * 0.195, y: h * 0.34, len: h * 0.16, w: 6.0, sway: -2 },
-      { x: w * 0.30, y: h * 0.335, len: h * 0.10, w: 4.8, sway: 2 },
-      { x: w * 0.385, y: h * 0.47, len: h * 0.12, w: 5.2, sway: -2 },
-      { x: w * 0.45, y: h * 0.245, len: h * 0.08, w: 4.0, sway: 1 }
+    carveCleanFingerText(ctx, main, w * 0.285, h * 0.245, main.length <= 4 ? 112 : 86, -0.055)
+    if (sub) carveCleanFingerText(ctx, sub, w * 0.305, h * 0.375, sub.length <= 6 ? 76 : 56, -0.025)
+    if (from) carveCleanFingerText(ctx, `— ${from}`, w * 0.32, h * 0.465, 42, -0.015)
+    carveDelicateHeart(ctx, w * 0.435, h * 0.18, 20, 0.16)
+    carveSubtleDroplets(ctx, [
+      { x: w * 0.20, y: h * 0.295, len: h * 0.075, w: 4.4, dx: -1 },
+      { x: w * 0.375, y: h * 0.415, len: h * 0.062, w: 4.0, dx: 1 }
     ])
   }
 }
 
 /**
- * Create the 3D frosted-window glass plane with interactive finger-wiping support!
+ * Create the 3D Physically-Frosted Window Pane backed by a real 1/8-res blurred background texture!
  */
 export function createFrostedWindowGlass(blessing) {
   const openCanvas = document.createElement('canvas')
   const finaleCanvas = document.createElement('canvas')
   let isPortrait = window.innerHeight > window.innerWidth * 1.15
   let latestBlessing = blessing
-  paintFoggyWindow(openCanvas, 'opening', blessing, isPortrait)
-  paintFoggyWindow(finaleCanvas, 'finale', blessing, isPortrait)
+  paintFogMask(openCanvas, 'opening', blessing, isPortrait)
+  paintFogMask(finaleCanvas, 'finale', blessing, isPortrait)
 
   const makeTex = (canvas) => {
     const tex = new THREE.CanvasTexture(canvas)
-    tex.colorSpace = THREE.SRGBColorSpace
     tex.minFilter = THREE.LinearFilter
     tex.magFilter = THREE.LinearFilter
     tex.needsUpdate = true
@@ -467,13 +337,17 @@ export function createFrostedWindowGlass(blessing) {
   const openTex = makeTex(openCanvas)
   const finaleTex = makeTex(finaleCanvas)
 
-  // Lightweight single-pass material (zero extra FBO / Bloom overhead -> rock-solid 60 FPS on mobile!)
+  // Real physical frosted-glass shader:
+  // Samples the 1/8-res offscreen outdoor render with a 9-tap soft Poisson blur kernel so fogged areas
+  // genuinely frost-blur the real tree & streetlamps behind them, while wiped areas reveal razor-sharp 3D!
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
-      uMap: { value: openTex },
+      uMask: { value: openTex },
+      uBlurBg: { value: null },
+      uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
       uOpacity: { value: 1.0 },
       uTime: { value: 0.0 },
       uSheen: { value: 0.0 }
@@ -486,81 +360,116 @@ export function createFrostedWindowGlass(blessing) {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uMap;
+      uniform sampler2D uMask;
+      uniform sampler2D uBlurBg;
+      uniform vec2 uResolution;
       uniform float uOpacity;
       uniform float uTime;
       uniform float uSheen;
       varying vec2 vUv;
 
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
       void main() {
-        vec4 fog = texture2D(uMap, vUv);
-        float a = fog.a * uOpacity;
-        if (a < 0.004) discard;
+        float mask = texture2D(uMask, vUv).a;
+        float fog = smoothstep(0.03, 0.92, mask);
+        float finalAlpha = fog * uOpacity;
+        if (finalAlpha < 0.004) discard;
 
-        // Subtle cool window-pane glass reflection sweep across foggy areas
-        float diag = vUv.x * 0.72 + vUv.y * 0.38;
-        float sweep = exp(-pow((diag - uSheen) / 0.14, 2.0)) * 0.18;
-        float shimmer = 0.97 + 0.03 * sin(uTime * 1.4 + vUv.x * 5.0);
+        // Screen-space UV for physically aligned optical refraction of the real outdoor scene behind!
+        vec2 sUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
 
-        vec3 col = fog.rgb * shimmer + vec3(0.82, 0.93, 1.0) * sweep;
-        gl_FragColor = vec4(col, a);
+        // Ultra-fine optical frosted-glass micro-grain refraction (silky, never noisy or plastic)
+        float grain = hash(floor(vUv * vec2(960.0, 580.0)));
+        float fineGrain = hash(floor(vUv * vec2(1400.0, 860.0)));
+        vec2 jitter = (vec2(grain, fineGrain) - 0.5) * 0.004 * fog;
+
+        // 9-tap silky frosted-glass Gaussian blur over the 1/8-res offscreen texture
+        vec2 stepPx = vec2(0.011, 0.011 * (uResolution.x / max(uResolution.y, 1.0)));
+        vec3 blurred = texture2D(uBlurBg, clamp(sUv + jitter, 0.005, 0.995)).rgb * 0.24;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2( stepPx.x, 0.0), 0.005, 0.995)).rgb * 0.11;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2(-stepPx.x, 0.0), 0.005, 0.995)).rgb * 0.11;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2(0.0,  stepPx.y), 0.005, 0.995)).rgb * 0.11;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2(0.0, -stepPx.y), 0.005, 0.995)).rgb * 0.11;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2( stepPx.x,  stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2(-stepPx.x,  stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2( stepPx.x, -stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
+        blurred += texture2D(uBlurBg, clamp(sUv + jitter + vec2(-stepPx.x, -stepPx.y) * 0.85, 0.005, 0.995)).rgb * 0.08;
+
+        // Cool atmospheric winter window mist scatter (translucent icy silver-blue veil, letting warm outdoor glow bleed through!)
+        vec3 mistTint = vec3(0.56, 0.70, 0.86);
+        vec3 frostedCol = mix(blurred * 1.12, mistTint, 0.28 + 0.10 * fog);
+
+        // Ultra-subtle optical mist texture
+        frostedCol += (grain - 0.5) * 0.024 * fog;
+
+        // Ultra-delicate wet meniscus sheen right along the transition rim between fog and wiped clear glass
+        float wetRim = smoothstep(0.08, 0.34, mask) * (1.0 - smoothstep(0.38, 0.72, mask));
+        frostedCol += vec3(0.18, 0.24, 0.32) * wetRim * 0.35;
+
+        // Subtle diagonal window glass reflection glint
+        float diag = vUv.x * 0.72 + vUv.y * 0.36;
+        float sweep = exp(-pow((diag - uSheen) / 0.16, 2.0)) * 0.09;
+        frostedCol += vec3(0.84, 0.92, 1.0) * sweep * fog;
+
+        gl_FragColor = vec4(frostedCol, finalAlpha);
       }
     `
   })
 
-  // Unit plane scaled dynamically on resize so the glass fills 100% of any desktop/phone viewport with zero border gap
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material)
-  mesh.position.set(-0.22, 0.88, 7.4)
+  mesh.position.set(-0.20, 0.86, 7.4)
   mesh.renderOrder = 25
 
   let activeMode = 'opening'
   let lastWipePt = null
 
-  function syncViewport(camera, aspect, portraitFactor) {
+  function syncViewport(camera, aspect, portraitFactor, pixelW, pixelH) {
+    material.uniforms.uResolution.value.set(pixelW, pixelH)
     const nextPortrait = aspect < 0.85
     if (nextPortrait !== isPortrait) {
       isPortrait = nextPortrait
-      paintFoggyWindow(openCanvas, 'opening', latestBlessing, isPortrait)
-      paintFoggyWindow(finaleCanvas, 'finale', latestBlessing, isPortrait)
+      paintFogMask(openCanvas, 'opening', latestBlessing, isPortrait)
+      paintFogMask(finaleCanvas, 'finale', latestBlessing, isPortrait)
       openTex.needsUpdate = true
       finaleTex.needsUpdate = true
     }
-    // Compute exact visible frustum size at z = 7.4 from behindWindow camera position
-    const camZ = 10.65 + portraitFactor * 2.2
+    const camZ = 10.6 + portraitFactor * 2.2
     const dist = Math.max(1.5, camZ - mesh.position.z)
     const vFovRad = (camera.fov * Math.PI) / 180
     const visH = 2 * dist * Math.tan(vFovRad * 0.5)
     const visW = visH * aspect
-    // 1.14x overscan guarantees zero pane edges during subtle handheld breathing or light sway
     mesh.scale.set(visW * 1.14, visH * 1.14, 1)
-    mesh.position.x = -0.22 + portraitFactor * -0.14
+    mesh.position.x = -0.20 + portraitFactor * -0.14
   }
 
   function setMode(mode) {
     if (activeMode === mode) return
     activeMode = mode
-    material.uniforms.uMap.value = mode === 'opening' ? openTex : finaleTex
+    material.uniforms.uMask.value = mode === 'opening' ? openTex : finaleTex
     lastWipePt = null
   }
 
   function updateBlessing(nextBlessing) {
     latestBlessing = nextBlessing
-    paintFoggyWindow(openCanvas, 'opening', nextBlessing, isPortrait)
-    paintFoggyWindow(finaleCanvas, 'finale', nextBlessing, isPortrait)
+    paintFogMask(openCanvas, 'opening', nextBlessing, isPortrait)
+    paintFogMask(finaleCanvas, 'finale', nextBlessing, isPortrait)
     openTex.needsUpdate = true
     finaleTex.needsUpdate = true
   }
 
   function resetFinaleFog(nextBlessing) {
     if (nextBlessing) latestBlessing = nextBlessing
-    paintFoggyWindow(finaleCanvas, 'finale', latestBlessing, isPortrait)
+    paintFogMask(finaleCanvas, 'finale', latestBlessing, isPortrait)
     finaleTex.needsUpdate = true
     lastWipePt = null
   }
 
   /**
-   * Real-time interactive finger wipe on the finale foggy glass!
-   * Carves clear wet strokes smoothly at the exact 3D raycast UV coordinate.
+   * Real-time physical finger wipe: erases fog mask smoothly so the frosted blurred area
+   * turns razor-sharp crystal clear right beneath the user's fingertip!
    */
   function wipeAtUv(u, v, isStart = false) {
     if (activeMode !== 'finale') return
@@ -569,38 +478,25 @@ export function createFrostedWindowGlass(blessing) {
     const y = (1 - v) * finaleCanvas.height
 
     ctx.save()
+    ctx.globalCompositeOperation = 'destination-out'
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
+    ctx.filter = 'blur(8px)'
 
     if (isStart || !lastWipePt) {
-      // Soft wet rim
-      ctx.fillStyle = 'rgba(214, 238, 255, 0.28)'
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.94)'
       ctx.beginPath()
-      ctx.arc(x, y, 36, 0, Math.PI * 2)
-      ctx.fill()
-
-      // Clear wiped fingertip
-      ctx.globalCompositeOperation = 'destination-out'
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.92)'
-      ctx.beginPath()
-      ctx.arc(x, y, 30, 0, Math.PI * 2)
+      ctx.arc(x, y, 28, 0, Math.PI * 2)
       ctx.fill()
     } else {
-      ctx.strokeStyle = 'rgba(214, 238, 255, 0.24)'
-      ctx.lineWidth = 68
-      ctx.beginPath()
-      ctx.moveTo(lastWipePt.x, lastWipePt.y)
-      ctx.lineTo(x, y)
-      ctx.stroke()
-
-      ctx.globalCompositeOperation = 'destination-out'
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)'
-      ctx.lineWidth = 56
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.94)'
+      ctx.lineWidth = 52
       ctx.beginPath()
       ctx.moveTo(lastWipePt.x, lastWipePt.y)
       ctx.lineTo(x, y)
       ctx.stroke()
     }
+    ctx.filter = 'none'
     ctx.restore()
 
     lastWipePt = { x, y }
@@ -637,15 +533,15 @@ export function createMeowTexture() {
 
   ctx.save()
   ctx.lineWidth = 7
-  ctx.strokeStyle = 'rgba(18, 28, 60, 0.72)'
+  ctx.strokeStyle = 'rgba(18, 28, 60, 0.65)'
   ctx.lineJoin = 'round'
   ctx.strokeText('喵~', 128, 86)
   ctx.restore()
 
   ctx.save()
   ctx.fillStyle = '#fff9eb'
-  ctx.shadowColor = 'rgba(255, 220, 145, 0.9)'
-  ctx.shadowBlur = 18
+  ctx.shadowColor = 'rgba(255, 224, 155, 0.85)'
+  ctx.shadowBlur = 16
   ctx.fillText('喵~', 128, 86)
   ctx.restore()
 
