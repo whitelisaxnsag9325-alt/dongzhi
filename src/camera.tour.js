@@ -2,10 +2,11 @@ import gsap from 'gsap'
 import * as THREE from 'three'
 
 /**
- * V4 Silky One-Take Cinematic Camera Choreography (13.6s):
+ * V5 Silky One-Take Cinematic Camera Choreography (14.2s) + Rock-Solid Zero-Shake Wipe Mode:
  * - Zero dizzying Dutch roll tilts; zero extreme side angles that flatten 2.5D layers.
- * - Effortless, fluid continuous dolly-in through the frosted glass -> gentle upward tree caress
- *   -> horizontal arc glide to warm lamp & kittens -> seamless steady pullback behind Frosted Window 2!
+ * - Gentle immersive parallax weave right past the 3-layer snowy watercolor warm-lit tree
+ *   (foreground boughs -> hero warm canopy -> back snow silhouette) so the tree feels truly enveloping!
+ * - Rock-solid ZERO-SHAKE camera lock while in 'wipe' mode (zero drag sway, zero breathing jitter).
  */
 
 export const WINDOW_Z = 7.4
@@ -16,20 +17,21 @@ export const BOOKMARKS = {
     look: { x: -0.05, y: 0.82, z: -1.2 }
   },
   throughGlass: {
-    pos: { x: 0.28, y: 1.12, z: 6.05 },
-    look: { x: 1.35, y: 1.24, z: -0.6 }
+    pos: { x: 0.36, y: 1.06, z: 5.95 },
+    look: { x: 1.52, y: 1.18, z: -0.75 }
   },
+  // Gently sweeps around the front/mid/back layers of the 2.5D warm snowy tree for enveloping depth!
   treeClose: {
-    pos: { x: 1.12, y: 1.56, z: 4.85 },
-    look: { x: 2.08, y: 1.58, z: -0.65 }
+    pos: { x: 0.86, y: 1.38, z: 4.35 },
+    look: { x: 2.15, y: 1.38, z: -0.72 }
   },
   treeDrift: {
-    pos: { x: 1.52, y: 1.88, z: 4.65 },
-    look: { x: 1.98, y: 1.66, z: -0.65 }
+    pos: { x: 1.82, y: 1.78, z: 4.15 },
+    look: { x: 2.12, y: 1.48, z: -0.72 }
   },
   lanternGlide: {
-    pos: { x: -0.88, y: 0.42, z: 4.95 },
-    look: { x: -1.85, y: -0.58, z: 0.85 }
+    pos: { x: -0.82, y: 0.36, z: 4.92 },
+    look: { x: -1.82, y: -0.62, z: 0.85 }
   },
   catsClose: {
     pos: { x: -1.42, y: -0.84, z: 4.78 },
@@ -59,6 +61,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
   let interactTool = 'wipe'
   let timeline = null
   let portraitFactor = 0
+  let breathAmp = 1.0
 
   const free = {
     yaw: 0,
@@ -72,6 +75,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
     movedDist: 0,
     lastX: 0,
     lastY: 0,
+    lastMoveTime: 0,
     pinchDist: 0
   }
 
@@ -93,16 +97,33 @@ export function createCameraTour(camera, domElement, hooks = {}) {
   }
 
   function applyState(elapsed) {
-    const breathX = Math.sin(elapsed * 0.52) * (mode === 'free' ? 0.05 : 0.035)
-    const breathY = Math.cos(elapsed * 0.42) * (mode === 'free' ? 0.032 : 0.024)
+    // Rock-solid ZERO breathing jitter when wiping the frosted glass!
+    const wantBreath = (mode === 'free' && interactTool === 'wipe') ? 0.0 : 1.0
+    breathAmp += (wantBreath - breathAmp) * 0.14
+
+    const breathX = Math.sin(elapsed * 0.52) * (mode === 'free' ? 0.042 : 0.032) * breathAmp
+    const breathY = Math.cos(elapsed * 0.42) * (mode === 'free' ? 0.028 : 0.022) * breathAmp
 
     const portraitZ = portraitFactor * 2.2
     const portraitShiftX = portraitFactor * -0.14
 
     if (mode === 'free') {
-      free.yaw += (free.targetYaw - free.yaw) * 0.08
-      free.pitch += (free.targetPitch - free.pitch) * 0.08
-      free.zoom += (free.targetZoom - free.zoom) * 0.09
+      // Smoothly return camera squarely in front of the frosted window in wipe mode so wiping never wobbles!
+      if (interactTool === 'wipe') {
+        free.targetYaw = 0
+        free.targetPitch = 0
+        free.targetZoom = 0
+      }
+
+      const damp = interactTool === 'wipe' ? 0.14 : 0.085
+      free.yaw += (free.targetYaw - free.yaw) * damp
+      free.pitch += (free.targetPitch - free.pitch) * damp
+      free.zoom += (free.targetZoom - free.zoom) * damp
+      if (interactTool === 'wipe') {
+        if (Math.abs(free.yaw) < 0.0002) free.yaw = 0
+        if (Math.abs(free.pitch) < 0.0002) free.pitch = 0
+        if (Math.abs(free.zoom) < 0.0002) free.zoom = 0
+      }
 
       const basePos = BOOKMARKS.behindWindow.pos
       const baseLook = BOOKMARKS.behindWindow.look
@@ -204,7 +225,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
       0.0
     )
 
-    // 2. Silky continuous pass-through straight through z = 7.4 glass into clear snow night (1.3s -> 3.3s)
+    // 2. Silky continuous pass-through straight through z = 7.4 glass into snow night (1.3s -> 3.3s)
     timeline.add(() => hooks.onSfx?.('whoosh'), 1.3)
     timeline.to(
       state,
@@ -222,7 +243,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
     )
     timeline.to(state, { windowOpacity: 0.0, duration: 0.72, ease: 'power1.in' }, 1.95)
 
-    // 3. Gentle, stable close-up caress of the realistic snowy fir tree (3.3s -> 6.1s)
+    // 3. Enveloping 2.5D parallax caress around the 3-layer cozy snowy watercolor tree (3.3s -> 6.5s)
     timeline.to(
       state,
       {
@@ -232,7 +253,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         lx: BOOKMARKS.treeClose.look.x,
         ly: BOOKMARKS.treeClose.look.y,
         lz: BOOKMARKS.treeClose.look.z,
-        duration: 1.5,
+        duration: 1.6,
         ease: 'sine.out'
       },
       3.3
@@ -246,14 +267,14 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         lx: BOOKMARKS.treeDrift.look.x,
         ly: BOOKMARKS.treeDrift.look.y,
         lz: BOOKMARKS.treeDrift.look.z,
-        duration: 1.3,
+        duration: 1.6,
         ease: 'sine.inOut'
       },
-      4.8
+      4.9
     )
 
-    // 4. Graceful horizontal arc gliding down toward warm streetlamp & smiling kittens (6.1s -> 9.6s)
-    timeline.add(() => hooks.onSfx?.('whooshDown'), 6.15)
+    // 4. Graceful horizontal arc gliding down toward warm streetlamp & smiling kittens (6.5s -> 10.0s)
+    timeline.add(() => hooks.onSfx?.('whooshDown'), 6.55)
     timeline.to(
       state,
       {
@@ -266,7 +287,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         duration: 1.65,
         ease: 'sine.inOut'
       },
-      6.1
+      6.5
     )
     timeline.to(
       state,
@@ -280,12 +301,12 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         duration: 1.45,
         ease: 'power1.out'
       },
-      7.75
+      8.15
     )
 
-    timeline.add(() => hooks.onSfx?.('meow'), 8.4)
-    timeline.to(state, { meowAlpha: 1.0, duration: 0.4, ease: 'power1.out' }, 8.3)
-    timeline.to(state, { meowScale: 1.0, duration: 0.6, ease: 'back.out(1.8)' }, 8.3)
+    timeline.add(() => hooks.onSfx?.('meow'), 8.8)
+    timeline.to(state, { meowAlpha: 1.0, duration: 0.4, ease: 'power1.out' }, 8.7)
+    timeline.to(state, { meowScale: 1.0, duration: 0.6, ease: 'back.out(1.8)' }, 8.7)
 
     // Gentle intimate linger
     timeline.to(
@@ -300,14 +321,14 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         duration: 0.65,
         ease: 'sine.inOut'
       },
-      9.2
+      9.6
     )
 
-    // 5. Seamless single-breath pullback behind Frosted Window 2 — blessing silently transformed! (9.85s -> 13.6s)
+    // 5. Seamless single-breath pullback behind Frosted Window 2 — blessing silently transformed! (10.25s -> 14.0s)
     timeline.add(() => {
       hooks.onWindowMode?.('finale')
       hooks.onSfx?.('whoosh')
-    }, 9.85)
+    }, 10.25)
 
     timeline.to(
       state,
@@ -321,7 +342,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         duration: 1.4,
         ease: 'sine.inOut'
       },
-      9.85
+      10.25
     )
 
     timeline.to(
@@ -337,12 +358,12 @@ export function createCameraTour(camera, domElement, hooks = {}) {
         duration: 2.35,
         ease: 'power2.out'
       },
-      11.25
+      11.65
     )
 
-    timeline.add(() => hooks.onSfx?.('chime'), 11.6)
-    timeline.to(state, { windowOpacity: 1.0, duration: 1.15, ease: 'power1.out' }, 11.5)
-    timeline.fromTo(state, { windowSheen: -0.2 }, { windowSheen: 1.3, duration: 1.75, ease: 'sine.inOut' }, 11.8)
+    timeline.add(() => hooks.onSfx?.('chime'), 12.0)
+    timeline.to(state, { windowOpacity: 1.0, duration: 1.15, ease: 'power1.out' }, 11.9)
+    timeline.fromTo(state, { windowSheen: -0.2 }, { windowSheen: 1.3, duration: 1.75, ease: 'sine.inOut' }, 12.2)
   }
 
   function jumpToShot(shotId) {
@@ -407,6 +428,11 @@ export function createCameraTour(camera, domElement, hooks = {}) {
     interactTool = tool === 'orbit' ? 'orbit' : 'wipe'
     free.dragging = false
     free.wiping = false
+    if (interactTool === 'wipe') {
+      free.targetYaw = 0
+      free.targetPitch = 0
+      free.targetZoom = 0
+    }
   }
 
   const pointers = new Map()
@@ -417,10 +443,11 @@ export function createCameraTour(camera, domElement, hooks = {}) {
       free.movedDist = 0
       free.lastX = e.clientX
       free.lastY = e.clientY
+      free.lastMoveTime = performance.now()
       if (mode === 'free') {
         if (interactTool === 'wipe' && state.windowOpacity > 0.25) {
           free.wiping = true
-          hooks.onWipe?.(e.clientX, e.clientY, true)
+          hooks.onWipe?.(e.clientX, e.clientY, true, 0.28)
         } else {
           free.dragging = true
         }
@@ -441,6 +468,8 @@ export function createCameraTour(camera, domElement, hooks = {}) {
     }
     if (mode !== 'free') return
     if (pointers.size === 2) {
+      // Only allow pinch zoom in 3D orbit mode (keep glass rock-solid in wipe mode)
+      if (interactTool !== 'orbit') return
       const [a, b] = [...pointers.values()]
       const dist = Math.hypot(a.x - b.x, a.y - b.y)
       if (free.pinchDist > 0) {
@@ -450,19 +479,23 @@ export function createCameraTour(camera, domElement, hooks = {}) {
       free.pinchDist = dist
       return
     }
+    const now = performance.now()
+    const dtMs = Math.max(8, now - free.lastMoveTime)
     const dx = e.clientX - free.lastX
     const dy = e.clientY - free.lastY
-    free.movedDist += Math.hypot(dx, dy)
+    const step = Math.hypot(dx, dy)
+    free.movedDist += step
     free.lastX = e.clientX
     free.lastY = e.clientY
+    free.lastMoveTime = now
 
     if (free.wiping) {
-      hooks.onWipe?.(e.clientX, e.clientY, false)
-      free.targetYaw = clamp(free.targetYaw - dx * 0.00028, -0.10, 0.10)
-      free.targetPitch = clamp(free.targetPitch + dy * 0.0002, -0.08, 0.08)
+      // ZERO camera shake / sway when wiping the glass!
+      const speedNorm = clamp((step / dtMs) * 0.65, 0.05, 1.0)
+      hooks.onWipe?.(e.clientX, e.clientY, false, speedNorm)
     } else if (free.dragging) {
-      free.targetYaw = clamp(free.targetYaw - dx * 0.0018, -0.30, 0.30)
-      free.targetPitch = clamp(free.targetPitch + dy * 0.0016, -0.24, 0.28)
+      free.targetYaw = clamp(free.targetYaw - dx * 0.0018, -0.24, 0.24)
+      free.targetPitch = clamp(free.targetPitch + dy * 0.0016, -0.20, 0.24)
     }
   }
 
@@ -481,7 +514,7 @@ export function createCameraTour(camera, domElement, hooks = {}) {
   }
 
   function onWheel(e) {
-    if (mode !== 'free') return
+    if (mode !== 'free' || interactTool !== 'orbit') return
     e.preventDefault()
     free.targetZoom = clamp(free.targetZoom + e.deltaY * 0.0045, -5.2, 2.0)
   }

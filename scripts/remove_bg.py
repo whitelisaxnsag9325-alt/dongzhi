@@ -1,8 +1,11 @@
 """
-Precision background removal, alpha-matte decontamination, and compact WebP export
-for the 2.5D Mental Canvas Winter Solstice layers.
-Eliminates dark halo rings around glows (tree star, streetlamp glass) and blends
-the kitten snow patch seamlessly into the winter snow ground.
+V5.1 Cinema-Grade Zero-Hole & Zero-Dark-Halo Keying Pipeline:
+- Outer-boundary flood-fill guarantees 100% SOLID opaque tree foliage interiors (zero pinholes!).
+- Smooth dark-brown outer bulb/lamp haze detection eliminates muddy dark rings around outer fairy lights
+  and streetlamp glass — converting outer glow to clean luminous gold alpha!
+- Soft snow-mound rim cleanup removes any dark drop-shadow outline around the base snow mound so it
+  melts seamlessly into snow_ground.
+- Organic radial-feathered foreground pine boughs with tiny stray fragments removed (zero straight seams!).
 """
 from pathlib import Path
 import cv2
@@ -40,91 +43,247 @@ def resize_max(rgba: np.ndarray, max_dim: int) -> np.ndarray:
     return cv2.resize(rgba, (nw, nh), interpolation=cv2.INTER_AREA)
 
 
-def key_black_sprite_clean(
+def flood_outer(mask_u8: np.ndarray) -> np.ndarray:
+    """Flood-fill pixels == 1 connected ONLY to the 4 outer borders."""
+    h, w = mask_u8.shape
+    ff = mask_u8.copy()
+    fmask = np.zeros((h + 2, w + 2), np.uint8)
+    for x in range(w):
+        if ff[0, x] == 1:
+            cv2.floodFill(ff, fmask, (x, 0), 2)
+        if ff[h - 1, x] == 1:
+            cv2.floodFill(ff, fmask, (x, h - 1), 2)
+    for y in range(h):
+        if ff[y, 0] == 1:
+            cv2.floodFill(ff, fmask, (0, y), 2)
+        if ff[y, w - 1] == 1:
+            cv2.floodFill(ff, fmask, (w - 1, y), 2)
+    return ff == 2
+
+
+def detect_dark_warm_haze(rgb: np.ndarray, max_lum: float = 152.0) -> np.ndarray:
+    """Detect dim brownish-amber outer bulb/lamp glow halos painted over pure black (gradient-independent!)."""
+    max_c = rgb.max(axis=2)
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+    # Pure dark amber/brown halo: R & G clearly higher than B, low-to-mid brightness, not crimson red berry
+    is_amber_brown = (r >= g * 0.96) & (r <= g * 1.72) & (g >= b * 1.22) & (r >= b * 1.58) & (max_c < max_lum)
+    return is_amber_brown
+
+
+def key_watercolor_tree_solid(
     src_path: Path,
-    bg_cut: float = 16.0,
-    solid_lum: float = 52.0,
-    glow_mode: str = "tree",
+    bg_cut: float = 20.0,
     max_dim: int = 1152,
+    feather_bottom_snow: bool = True,
+    keep_crop: bool = True,
 ) -> np.ndarray:
     """
-    Remove pure-black background cleanly WITHOUT leaving dark brownish halo rings around warm glows!
-    Key insight:
-    - Dim warm haze around a lamp/star on black has low RGB (e.g. 25,20,8).
-      If given high alpha under NormalBlending, it darkens the blue night sky behind it!
-    - Instead, we give dim outer glow very low alpha proportional to its brightness/255,
-      AND un-premultiply its RGB toward pure bright gold so it ALWAYS brightens (never darkens) the sky!
-    - Meanwhile, genuine opaque solid structures (pine needles, plum petals, trunk, iron lamp post & frame)
-      are detected via gradient/structure solidity and kept 100% opaque.
+    Key a watercolor tree/bough on pure black (#000000) with:
+    - ZERO interior foliage pinholes (solid interior via outer flood-fill!)
+    - ZERO dark muddy brown halos around outer glowing fairy bulbs!
+    - ZERO dark outline around the bottom snow mound!
     """
     rgb = read_rgb_f32(src_path)
     h, w = rgb.shape[:2]
-
     max_c = rgb.max(axis=2)
-    min_c = rgb.min(axis=2)
-    sat = (max_c - min_c) / np.maximum(max_c, 1.0)
 
-    # 1. Identify pure dark background + dim smooth haze
-    # Measure local texture/edge energy: solid painted objects have crisp texture/strokes;
-    # pure outer glow haze is smooth, low-gradient, and warm-dark.
-    gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    grad = np.sqrt(gx * gx + gy * gy)
-    grad_smooth = cv2.GaussianBlur(grad, (7, 7), 2.0)
-
-    # Core solid pixels: either bright enough OR clearly textured/colored structure above bg_cut
-    is_warm_dim_haze = (
-        (max_c < 95.0)
-        & (rgb[:, :, 0] >= rgb[:, :, 1] * 0.95)
-        & (rgb[:, :, 1] >= rgb[:, :, 2] * 1.15)
-        & (grad_smooth < 24.0)
+    # 1. Identify pure dark background + dark amber outer bulb haze (excluding lower-center wooden trunk!)
+    ys_grid = np.arange(h)[:, None]
+    xs_grid = np.arange(w)[None, :]
+    in_trunk_box = (ys_grid > int(h * 0.72)) & (xs_grid > int(w * 0.40)) & (xs_grid < int(w * 0.60))
+    dark_haze = detect_dark_warm_haze(rgb, max_lum=158.0) & (~in_trunk_box)
+    sat = (max_c - rgb.min(axis=2)) / np.maximum(max_c, 1.0)
+    bottom_dark_shadow = (
+        (ys_grid > int(h * 0.80)) & (~in_trunk_box) & (max_c < 126.0) & (sat < 0.16)
+        if feather_bottom_snow
+        else np.zeros((h, w), dtype=bool)
     )
 
-    if glow_mode == "lantern":
-        # For the iron streetlamp: the post & hood frame have crisp edges or distinct dark-brown/gray structure
-        # Only keep opaque where pixels are clearly part of the lamp structure or bright glass core
-        lamp_struct = ((max_c > 24.0) & (~is_warm_dim_haze)) | (max_c > 105.0)
-        # Morphological close to seal tiny gaps inside the iron pole/frame
-        k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        solid_mask = cv2.morphologyEx(lamp_struct.astype(np.uint8), cv2.MORPH_CLOSE, k_close)
-        # Keep only the main connected component (the streetlamp itself) so stray dust dots disappear!
-        num_l, labels, stats, _ = cv2.connectedComponentsWithStats(solid_mask, connectivity=8)
-        if num_l > 1:
-            largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-            solid_mask = (labels == largest).astype(np.uint8)
-        # Smooth anti-aliased edge of solid lamp
-        alpha_solid = cv2.GaussianBlur(solid_mask.astype(np.float32), (3, 3), 0.7)
-        # Soft luminous glow strictly scaled by brightness/210 so it NEVER darkens blue sky
-        alpha_glow = np.clip((max_c - 18.0) / 215.0, 0.0, 0.72) * np.clip(max_c / 140.0, 0.0, 1.0)
-        alpha_f = np.maximum(alpha_solid, alpha_glow)
-    else:
-        # For trees (front & back): foliage, snow, blossoms, branches, and trunk are crisp;
-        # dim warm/blue fog halos outside the silhouette must fade cleanly with true luminance alpha!
-        struct = ((max_c > bg_cut) & (~is_warm_dim_haze)) | (max_c > 118.0)
-        # Protect solid interior of tree trunk and foliage clusters without filling outer halo
-        struct_u8 = struct.astype(np.uint8)
-        # Remove tiny isolated 1-2px noise specs in the black margin
-        k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-        struct_clean = cv2.morphologyEx(struct_u8, cv2.MORPH_OPEN, k_open)
-        # Preserve fine twigs/needles that have decent brightness (> 26)
-        struct_u8 = np.maximum(struct_clean, ((max_c > 28.0) & (~is_warm_dim_haze)).astype(np.uint8))
+    bg_candidate = (max_c <= bg_cut) | dark_haze | bottom_dark_shadow
+    outer_bg = flood_outer(bg_candidate.astype(np.uint8))
 
-        # Smooth transition from bg_cut to solid_lum for crisp needles/twigs
-        alpha_struct = np.clip((max_c - bg_cut) / (solid_lum - bg_cut), 0.0, 1.0) * struct_u8.astype(np.float32)
-        # For dim outer glow halo (like around star & fairy bulbs), keep alpha strictly proportional to brightness/220
-        alpha_glow = np.clip((max_c - 22.0) / 220.0, 0.0, 0.65) * np.clip((max_c - 18.0) / 110.0, 0.0, 1.0)
-        alpha_f = np.maximum(alpha_struct, alpha_glow)
-        alpha_f = cv2.GaussianBlur(alpha_f, (3, 3), 0.55)
+    # Open large enclosed pure pitch-black sky gaps (> 500 px) between separate branches, never foliage shadows
+    pitch_black = ((max_c <= 6.0) & (~outer_bg)).astype(np.uint8)
+    num_l, labels, stats, _ = cv2.connectedComponentsWithStats(pitch_black, connectivity=8)
+    bg_mask = outer_bg.copy()
+    for lbl in range(1, num_l):
+        if stats[lbl, cv2.CC_STAT_AREA] >= 500:
+            bg_mask |= (labels == lbl)
 
+    fg_u8 = (~bg_mask).astype(np.uint8)
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    fg_clean = cv2.morphologyEx(fg_u8, cv2.MORPH_OPEN, k_open)
+    fg_u8 = np.maximum(fg_clean, ((~bg_mask) & (max_c > 42.0)).astype(np.uint8))
+
+    dist_in = cv2.distanceTransform(fg_u8, cv2.DIST_L2, 5)
+
+    # Solid interior (> 2.2px inside silhouette) stays 100% opaque — ZERO see-through holes!
+    rim_alpha = np.clip((max_c - (bg_cut * 0.65)) / 36.0, 0.0, 1.0)
+    dist_alpha = np.clip(dist_in / 2.2, 0.0, 1.0)
+    alpha_solid = np.where(dist_in >= 2.2, 1.0, np.maximum(dist_alpha, rim_alpha * np.clip(dist_in / 1.1, 0.0, 1.0)))
+    alpha_solid = cv2.GaussianBlur(alpha_solid, (3, 3), 0.55)
+    alpha_solid[bg_mask] = 0.0
+    alpha_solid[dist_in >= 3.2] = 1.0
+
+    # For outer warm-brown bulb haze that got carved into outer_bg, restore ONLY a delicate, luminous golden glow!
+    outer_warm_glow = outer_bg & dark_haze & (max_c > 24.0)
+    alpha_glow = np.where(
+        outer_warm_glow,
+        np.power(np.clip((max_c - 24.0) / 145.0, 0.0, 1.0), 1.55) * 0.42,
+        0.0,
+    ).astype(np.float32)
+    alpha_glow = cv2.GaussianBlur(alpha_glow, (5, 5), 1.2)
+
+    alpha_f = np.maximum(alpha_solid, alpha_glow)
+
+    # Extra-soft snow-mound border feathering so bottom snow blends effortlessly into snow_ground
+    if feather_bottom_snow:
+        ys_fg = np.where(alpha_solid > 0.1)[0]
+        if len(ys_fg) > 0:
+            y_bot = int(ys_fg.max())
+            band_top = int(y_bot - (y_bot - int(ys_fg.min())) * 0.16)
+            in_snow_band = (ys_grid >= band_top) & (max_c > 95.0)
+            snow_rim_feather = np.clip((dist_in - 1.5) / 20.0, 0.0, 1.0)
+            snow_rim_feather = np.power(snow_rim_feather, 0.72)
+            alpha_f = np.where(in_snow_band & (dist_in < 22.0), np.minimum(alpha_f, snow_rim_feather), alpha_f)
+
+    # Color recovery:
+    # 1. Outer bulb glow pixels get pure warm luminous gold RGB so they BRIGHTEN (never darken!) blue sky
+    # 2. Solid silhouette border gets clean un-premultiplication to remove black edge fringes
+    rgb_clean = rgb.copy()
+    edge_zone = (alpha_solid > 0.02) & (alpha_solid < 0.96)
+    safe_a = np.maximum(alpha_solid[:, :, None], 0.22)
+    unpremult = np.clip(rgb / safe_a, 0.0, 255.0)
+    blend_w = np.clip((0.96 - alpha_solid[:, :, None]) / 0.75, 0.0, 1.0)
+    rgb_clean = np.where(edge_zone[:, :, None], rgb * (1.0 - blend_w) + unpremult * blend_w, rgb_clean)
+
+    # Lift outer warm glow pixels to pure luminous honey-gold!
+    glow_only = (alpha_glow > alpha_solid) & (alpha_glow > 0.005)
+    pure_gold = np.array([255.0, 224.0, 142.0], dtype=np.float32)
+    rgb_clean = np.where(glow_only[:, :, None], pure_gold, rgb_clean)
+
+    # Gently brighten any remaining grayish edge pixel on the bottom snow rim
+    if feather_bottom_snow:
+        ys_fg = np.where(alpha_solid > 0.1)[0]
+        if len(ys_fg) > 0:
+            y_bot = int(ys_fg.max())
+            band_top = int(y_bot - (y_bot - int(ys_fg.min())) * 0.16)
+            snow_edge = (ys_grid >= band_top) & (alpha_f > 0.01) & (dist_in < 16.0)
+            warm_snow = np.array([236.0, 232.0, 238.0], dtype=np.float32)
+            rgb_clean = np.where(snow_edge[:, :, None], rgb_clean * 0.65 + warm_snow * 0.35, rgb_clean)
+
+    rgba = np.dstack([np.clip(rgb_clean, 0, 255), np.clip(alpha_f * 255.0, 0, 255)]).astype(np.uint8)
+    if keep_crop:
+        rgba = crop_to_alpha(rgba, pad=18, alpha_thresh=6)
+    rgba = resize_max(rgba, max_dim)
+    return rgba
+
+
+def build_fore_boughs_layer(src_path: Path, max_dim: int = 1024) -> np.ndarray:
+    """
+    Assemble clean, uncropped foreground snowy pine boughs with warm lights & red berries:
+    - Uses connected components to isolate ONLY the main lush pine boughs (eliminating tiny cut fragments!).
+    - Smooth elliptical root-side feathering melts each branch root organically into the tree center
+      with ZERO harsh vertical seam and ZERO cropped straight edges!
+    """
+    keyed = key_watercolor_tree_solid(src_path, bg_cut=20, max_dim=1360, feather_bottom_snow=False, keep_crop=False)
+    h, w = keyed.shape[:2]
+
+    # Split left-anchored (pointing RIGHT) & right-anchored (pointing LEFT)
+    left_half = keyed[:, : int(w * 0.50)].copy()
+    right_half = keyed[:, int(w * 0.50) :].copy()
+
+    def keep_large_components(patch: np.ndarray, min_area: int = 12000) -> np.ndarray:
+        a = (patch[:, :, 3] > 20).astype(np.uint8)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(a, connectivity=8)
+        keep = np.zeros_like(a, dtype=bool)
+        for i in range(1, n):
+            if stats[i, cv2.CC_STAT_AREA] >= min_area:
+                keep |= (labels == i)
+        out = patch.copy()
+        out[~keep, 3] = 0
+        return out
+
+    left_half = keep_large_components(left_half, min_area=14000)
+    right_half = keep_large_components(right_half, min_area=14000)
+
+    def soft_feather_root(patch: np.ndarray, side: str = "left", frac: float = 0.34) -> np.ndarray:
+        ph, pw = patch.shape[:2]
+        fw = max(24, int(pw * frac))
+        out = patch.astype(np.float32)
+        if side == "left":
+            # Smooth S-curve fade along left root edge + gentle bottom fade if needed
+            t = np.linspace(0.0, 1.0, fw, dtype=np.float32)
+            ramp = t * t * (3.0 - 2.0 * t)
+            out[:, :fw, 3] *= ramp[None, :]
+            fh = max(16, int(ph * 0.08))
+            tb = np.linspace(1.0, 0.0, fh, dtype=np.float32)
+            out[-fh:, :, 3] *= (tb * tb * (3.0 - 2.0 * tb))[:, None]
+        else:
+            t = np.linspace(1.0, 0.0, fw, dtype=np.float32)
+            ramp = t * t * (3.0 - 2.0 * t)
+            out[:, -fw:, 3] *= ramp[None, :]
+        return np.clip(out, 0, 255).astype(np.uint8)
+
+    right_ext = soft_feather_root(left_half, side="left", frac=0.34)
+    left_ext = soft_feather_root(right_half, side="right", frac=0.34)
+
+    cw, ch = int(w * 1.18), int(h * 1.06)
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+
+    # Left-extending lush boughs growing from tree center toward the LEFT
+    im_l = Image.fromarray(left_ext, "RGBA")
+    lx = int(cw * 0.56 - im_l.width)
+    ly = int(ch * 0.04)
+    canvas.alpha_composite(im_l, (max(16, lx), ly))
+
+    # Right-extending lush boughs growing from tree center toward the RIGHT
+    im_r = Image.fromarray(right_ext, "RGBA")
+    rx = int(cw * 0.44)
+    ry = int(ch * 0.06)
+    canvas.alpha_composite(im_r, (min(cw - im_r.width - 16, rx), ry))
+
+    arr = np.array(canvas, dtype=np.uint8)
+    arr = crop_to_alpha(arr, pad=22, alpha_thresh=6)
+    arr = resize_max(arr, max_dim)
+    return arr
+
+
+def key_lantern_clean(src_path: Path, max_dim: int = 960) -> np.ndarray:
+    """Cleanly key the vintage streetlamp with 100% intact lantern head, zero pinholes, and zero muddy outer halo!"""
+    rgb = read_rgb_f32(src_path)
+    h, w = rgb.shape[:2]
+    max_c = rgb.max(axis=2)
+    r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+
+    gray = 0.299 * r + 0.587 * g + 0.114 * b
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    grad_smooth = cv2.GaussianBlur(np.sqrt(gx * gx + gy * gy), (5, 5), 1.4)
+
+    # Outer dark-amber smooth haze cloud ONLY (never crisp iron frame edges where grad_smooth >= 18, never bright glass >= 115!)
+    is_smooth_haze = (max_c < 105.0) & (r >= g * 0.94) & (g >= b * 1.18) & (grad_smooth < 18.0)
+    bg_cand = (max_c <= 20.0) | is_smooth_haze
+    outer_bg = flood_outer(bg_cand.astype(np.uint8))
+
+    solid_mask = (~outer_bg).astype(np.uint8)
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    solid_mask = cv2.morphologyEx(solid_mask, cv2.MORPH_CLOSE, k_close)
+
+    # Keep main lamp connected component & seal interior pinholes
+    num_l, labels, stats, _ = cv2.connectedComponentsWithStats(solid_mask, connectivity=8)
+    if num_l > 1:
+        largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        solid_mask = (labels == largest).astype(np.uint8)
+    outer_empty = flood_outer((solid_mask == 0).astype(np.uint8))
+    solid_filled = (~outer_empty).astype(np.uint8)
+
+    alpha_f = cv2.GaussianBlur(solid_filled.astype(np.float32), (3, 3), 0.55)
     alpha_f[max_c <= 8.0] = 0.0
 
-    # Color recovery: for semi-transparent glow pixels (0 < alpha < 0.85), un-premultiply cleanly
-    # so warm light stays luminous gold/cyan instead of muddy dark brown!
-    safe_a = np.maximum(alpha_f[:, :, None], 0.14)
+    safe_a = np.maximum(alpha_f[:, :, None], 0.20)
     unpremult = np.clip(rgb / safe_a, 0.0, 255.0)
-    # Blend smoothly: solid interior keeps exact painted color, semi-transparent halo uses lifted unpremultiplied color
-    blend_w = np.clip((0.88 - alpha_f[:, :, None]) / 0.55, 0.0, 1.0)
+    blend_w = np.clip((0.92 - alpha_f[:, :, None]) / 0.65, 0.0, 1.0)
     rgb_clean = rgb * (1.0 - blend_w) + unpremult * blend_w
 
     rgba = np.dstack([np.clip(rgb_clean, 0, 255), np.clip(alpha_f * 255.0, 0, 255)]).astype(np.uint8)
@@ -153,7 +312,6 @@ def key_snow_ground(src_path: Path, max_dim: int = 1440) -> np.ndarray:
     alpha_f = cv2.GaussianBlur(alpha_f, (7, 7), 1.4)
     alpha_f[outer_sky] = 0.0
 
-    # Wide gentle fade on left & right 11% borders so the bank melts seamlessly into the night horizon
     edge_x = np.ones(w, dtype=np.float32)
     fx = int(w * 0.11)
     edge_x[:fx] = np.sin(np.linspace(0.0, np.pi * 0.5, fx))
@@ -183,20 +341,7 @@ def key_white_cats(src_path: Path, max_dim: int = 1024) -> np.ndarray:
     euclid_white = np.sqrt(np.mean(diff_white ** 2, axis=2))
 
     pure_white = ((max_diff <= 11.0) & (euclid_white <= 8.0)).astype(np.uint8)
-    ff = pure_white.copy()
-    flood_mask = np.zeros((h + 2, w + 2), np.uint8)
-    for x in range(w):
-        if ff[0, x] == 1:
-            cv2.floodFill(ff, flood_mask, (x, 0), 2)
-        if ff[h - 1, x] == 1:
-            cv2.floodFill(ff, flood_mask, (x, h - 1), 2)
-    for y in range(h):
-        if ff[y, 0] == 1:
-            cv2.floodFill(ff, flood_mask, (0, y), 2)
-        if ff[y, w - 1] == 1:
-            cv2.floodFill(ff, flood_mask, (w - 1, y), 2)
-
-    outer_bg = (ff == 2)
+    outer_bg = flood_outer(pure_white)
     dist_from_bg = cv2.distanceTransform((~outer_bg).astype(np.uint8), cv2.DIST_L2, 5)
 
     alpha_soft = np.clip((max_diff - 8.0) / 36.0, 0.0, 1.0)
@@ -211,7 +356,6 @@ def key_white_cats(src_path: Path, max_dim: int = 1024) -> np.ndarray:
     steam_alpha = np.clip((max_diff - 5.0) / 28.0, 0.0, 0.80)
     alpha_f = np.where(is_steam_zone, np.maximum(alpha_soft, steam_alpha * 0.88), np.maximum(alpha_soft, interior_solid))
 
-    # Extra-soft painterly feathering on the bottom snow patch so it dissolves effortlessly into snow_ground
     bottom_feather = np.clip((dist_from_bg - 2.0) / 42.0, 0.0, 1.0)
     bottom_feather = np.power(bottom_feather, 0.78)
     alpha_f = np.where(is_bottom_snow, np.minimum(alpha_f, bottom_feather * 0.92), alpha_f)
@@ -220,18 +364,15 @@ def key_white_cats(src_path: Path, max_dim: int = 1024) -> np.ndarray:
     alpha_f = cv2.GaussianBlur(alpha_f, (3, 3), 0.7)
     alpha_f[outer_bg] = 0.0
 
-    # White-matte color decontamination around fur/scarf/bowl edges
     a_safe = np.maximum(alpha_f[:, :, None], 0.14)
     decontam = np.clip((rgb - (1.0 - alpha_f[:, :, None]) * 255.0) / a_safe, 0.0, 255.0)
     edge_zone = ((alpha_f > 0.01) & (alpha_f < 0.96) & (~is_steam_zone) & (~is_bottom_snow))[:, :, None]
     rgb_clean = np.where(edge_zone, decontam * 0.90 + rgb * 0.10, rgb)
 
-    # Warm-tint the outer feathery bottom snow edge slightly toward golden lantern glow
     warm_snow = np.array([255.0, 232.0, 182.0], dtype=np.float32)
     snow_tint_zone = (is_bottom_snow & (alpha_f > 0.01))[:, :, None]
     rgb_clean = np.where(snow_tint_zone, rgb_clean * 0.72 + warm_snow * 0.28, rgb_clean)
 
-    # Warm-tint wispy steam above tangyuan
     warm_steam = np.array([255.0, 246.0, 232.0], dtype=np.float32)
     steam_mix = (is_steam_zone & (alpha_f > 0.01) & (alpha_f < 0.92))[:, :, None]
     rgb_clean = np.where(steam_mix, rgb_clean * 0.40 + warm_steam * 0.60, rgb_clean)
@@ -271,7 +412,10 @@ def make_qa_sheet():
     canvas = sky.copy()
 
     def paste_fit(name, box_xywh, additive=False):
-        im = Image.open(OUT_DIR / name).convert("RGBA")
+        p = OUT_DIR / name
+        if not p.exists():
+            return canvas
+        im = Image.open(p).convert("RGBA")
         x, y, bw, bh = box_xywh
         im.thumbnail((bw, bh), Image.Resampling.LANCZOS)
         px = x + (bw - im.width) // 2
@@ -288,8 +432,9 @@ def make_qa_sheet():
             return canvas
 
     canvas = paste_fit("layer_snow_ground.webp", (-40, 440, 1360, 320))
-    canvas = paste_fit("layer_tree_back.webp", (670, 90, 500, 560))
-    canvas = paste_fit("layer_tree_front.webp", (640, 50, 520, 600))
+    canvas = paste_fit("layer_tree_back.webp", (665, 88, 500, 550))
+    canvas = paste_fit("layer_tree_front.webp", (655, 42, 500, 610))
+    canvas = paste_fit("layer_tree_fore.webp", (690, 175, 420, 400))
     canvas = paste_fit("layer_lantern.webp", (240, 180, 200, 430))
     canvas = paste_fit("layer_light_cone.webp", (150, 240, 380, 440), additive=True)
     canvas = paste_fit("layer_hero_cats.webp", (185, 455, 310, 220))
@@ -306,9 +451,12 @@ def main():
     sky_img.save(sky_out, format="WEBP", quality=88, method=6)
     print(f"[OK] {sky_out.name:26s} {sky_img.size[0]}x{sky_img.size[1]}  {sky_out.stat().st_size / 1024:6.1f} KB")
 
-    save_webp(key_black_sprite_clean(RAW_DIR / "layer_tree_front.jpg", bg_cut=16, solid_lum=52, glow_mode="tree", max_dim=1152), OUT_DIR / "layer_tree_front.webp", quality=90)
-    save_webp(key_black_sprite_clean(RAW_DIR / "layer_tree_back.jpg", bg_cut=14, solid_lum=48, glow_mode="tree", max_dim=1024), OUT_DIR / "layer_tree_back.webp", quality=88)
-    save_webp(key_black_sprite_clean(RAW_DIR / "layer_lantern.jpg", bg_cut=18, solid_lum=52, glow_mode="lantern", max_dim=960), OUT_DIR / "layer_lantern.webp", quality=90)
+    save_webp(key_watercolor_tree_solid(RAW_DIR / "layer_tree_front.jpg", bg_cut=20, max_dim=1152, feather_bottom_snow=True), OUT_DIR / "layer_tree_front.webp", quality=90)
+    save_webp(key_watercolor_tree_solid(RAW_DIR / "layer_tree_back.jpg", bg_cut=20, max_dim=1024, feather_bottom_snow=True), OUT_DIR / "layer_tree_back.webp", quality=88)
+    fore_raw = RAW_DIR / "layer_tree_fore_raw.jpg"
+    if fore_raw.exists():
+        save_webp(build_fore_boughs_layer(fore_raw, max_dim=1024), OUT_DIR / "layer_tree_fore.webp", quality=88)
+    save_webp(key_lantern_clean(RAW_DIR / "layer_lantern.jpg", max_dim=960), OUT_DIR / "layer_lantern.webp", quality=90)
     save_webp(process_light_cone(RAW_DIR / "layer_light_cone.jpg", max_dim=800), OUT_DIR / "layer_light_cone.webp", quality=88)
     save_webp(key_snow_ground(RAW_DIR / "layer_snow_ground.jpg", max_dim=1440), OUT_DIR / "layer_snow_ground.webp", quality=88)
     save_webp(key_white_cats(RAW_DIR / "layer_hero_cats.jpg", max_dim=1024), OUT_DIR / "layer_hero_cats.webp", quality=92)

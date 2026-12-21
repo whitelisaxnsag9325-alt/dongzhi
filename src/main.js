@@ -16,7 +16,9 @@ import {
   playWhoosh,
   playGlassChime,
   playMeow,
-  playWarmSparkle
+  playWarmSparkle,
+  updateWipeSound,
+  stopWipeSound
 } from './sfx.js'
 
 const $ = (sel) => document.querySelector(sel)
@@ -380,28 +382,66 @@ async function initScene() {
     return sp
   }
 
-  // Natural warm halos on the two streetlamps & gentle starlight crown at the realistic tree tip
+  // Natural warm halos on the two streetlamps, cozy warm aura embracing the watercolor tree & star crown
   const lanternGlowMain = makeSprite(-2.45, 0.78, 0.74, 1.85, 0.68, warmGlowTex)
   const lanternGlowFar = makeSprite(-0.42, 0.18, -1.78, 1.25, 0.48, warmGlowTex)
-  const treeTopGlow = makeSprite(2.15, 4.38, -0.58, 1.45, 0.52, warmGlowTex)
-  const treeTopFlare = makeSprite(2.15, 4.38, -0.55, 1.15, 0.56, starFlareTex, 0xfff4d8)
+  const treeWarmAuraCore = makeSprite(2.15, 0.35, -0.92, 6.2, 0.28, warmGlowTex, 0xffcc7a)
+  treeWarmAuraCore.renderOrder = 8
+  const treeWarmAuraBase = makeSprite(2.15, -1.65, -0.32, 4.8, 0.24, warmGlowTex, 0xffd78c)
+  treeWarmAuraBase.renderOrder = 10
+  const treeTopGlow = makeSprite(2.15, 4.18, -0.56, 1.65, 0.62, warmGlowTex, 0xffe4a0)
+  const treeTopFlare = makeSprite(2.15, 4.18, -0.52, 1.32, 0.64, starFlareTex, 0xfff5d8)
 
-  // Subtle, realistic micro-fairy-light twinkles nestled naturally within the real snowy spruce branches
+  // Multi-depth warm micro fairy-lights layered across back / mid / foreground boughs for immersive 2.5D depth!
   const microLights = []
-  const microCount = isMobile ? 18 : 26
-  const warmPalette = [0xffe7b2, 0xffd58a, 0xfff6e0, 0xd8ecff]
+  const microCount = isMobile ? 26 : 38
+  const warmPalette = [0xffe7a8, 0xffcf78, 0xfff5dc, 0xffb978]
+  const depthPlanes = [-1.22, -0.52, 0.34]
   for (let i = 0; i < microCount; i++) {
     const u = (i + 0.5) / microCount
-    const y = -2.1 + u * 5.9
-    const maxR = 2.05 * (1 - u * 0.85) + 0.12
+    const y = -2.25 + u * 5.75
+    const maxR = 2.15 * (1 - u * 0.84) + 0.14
     const ang = i * 2.39996
-    const r = maxR * (0.35 + 0.58 * Math.sqrt(((i * 7) % 11) / 11))
+    const r = maxR * (0.28 + 0.64 * Math.sqrt(((i * 7) % 11) / 11))
+    const planeIdx = i % 3
+    // Keep foreground layer lights mainly on mid-lower boughs where tree_fore sits
+    const usePlane = (planeIdx === 2 && u > 0.62) ? 1 : planeIdx
     const x = 2.15 + Math.cos(ang) * r
-    const z = -0.56 + Math.sin(ang) * r * 0.18
-    const sc = 0.16 + (i % 3) * 0.055
-    const sp = makeSprite(x, y, z, sc, 0.62, i % 4 === 0 ? starFlareTex : warmGlowTex, warmPalette[i % warmPalette.length])
-    sp.renderOrder = 12
-    microLights.push({ sp, baseScale: sc, speed: 1.4 + (i % 6) * 0.35, phase: i * 1.27 })
+    const z = depthPlanes[usePlane] + Math.sin(ang) * 0.14
+    const sc = (usePlane === 2 ? 0.24 : 0.18) + (i % 3) * 0.06
+    const sp = makeSprite(x, y, z, sc, 0.66, i % 4 === 0 ? starFlareTex : warmGlowTex, warmPalette[i % warmPalette.length])
+    sp.renderOrder = usePlane === 0 ? 8 : usePlane === 1 ? 10 : 12
+    microLights.push({ sp, baseScale: sc, speed: 1.25 + (i % 6) * 0.32, phase: i * 1.27 })
+  }
+
+  // Cozy floating golden firefly/snow-glint motes drifting gently around the 3-layer warm tree
+  const treeMotes = []
+  const moteCount = isMobile ? 14 : 22
+  for (let i = 0; i < moteCount; i++) {
+    const ang = (i / moteCount) * Math.PI * 2
+    const rad = 1.15 + (i % 4) * 0.52
+    const baseY = -1.6 + (i / moteCount) * 5.2
+    const sc = 0.11 + (i % 3) * 0.045
+    const sp = makeSprite(
+      2.15 + Math.cos(ang) * rad,
+      baseY,
+      -0.55 + Math.sin(ang) * 1.05,
+      sc,
+      0.52,
+      i % 2 === 0 ? warmGlowTex : starFlareTex,
+      i % 3 === 0 ? 0xfff2cc : 0xffd584
+    )
+    sp.renderOrder = 13
+    treeMotes.push({
+      sp,
+      ang,
+      rad,
+      baseY,
+      zAmp: 0.95 + (i % 3) * 0.22,
+      speed: 0.16 + (i % 5) * 0.045,
+      bobSpeed: 0.65 + (i % 4) * 0.2,
+      phase: i * 1.41
+    })
   }
 
   // Subtle distant soft atmospheric bokeh glows (very restrained & cinematic)
@@ -531,13 +571,14 @@ async function initScene() {
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1
   }
 
-  function handleWindowWipe(clientX, clientY, isStart) {
+  function handleWindowWipe(clientX, clientY, isStart, speedNorm = 0.35) {
     if (!frostedWindow.mesh.visible) return
     screenToNdc(clientX, clientY)
     raycaster.setFromCamera(ndc, camera)
     const hits = raycaster.intersectObject(frostedWindow.mesh)
     if (hits.length > 0 && hits[0].uv) {
-      frostedWindow.wipeAtUv(hits[0].uv.x, hits[0].uv.y, isStart)
+      frostedWindow.wipeAtUv(hits[0].uv.x, hits[0].uv.y, isStart, speedNorm)
+      updateWipeSound(speedNorm)
     }
   }
 
@@ -593,7 +634,7 @@ async function initScene() {
       hudBottom?.classList.add('visible')
       syncToolUi(tour.getInteractTool())
       if (dragHint) {
-        dragHint.textContent = '手指可在磨砂雾窗上轻轻擦开 · 轻点小猫有惊喜'
+        dragHint.textContent = '轻擦磨砂雾窗，几秒后还会慢慢重新起雾 · 轻点小猫有惊喜'
         dragHint.classList.add('visible')
       }
       clearTimeout(dragHintTimer)
@@ -606,7 +647,10 @@ async function initScene() {
       else if (kind === 'meow') playMeow(0)
     },
     onWipe: handleWindowWipe,
-    onWipeEnd: () => frostedWindow.endWipe(),
+    onWipeEnd: () => {
+      frostedWindow.endWipe()
+      stopWipeSound()
+    },
     onTap: handleSceneTap,
     onVisualState(st) {
       frostedWindow.material.uniforms.uOpacity.value = st.windowOpacity
@@ -645,7 +689,7 @@ async function initScene() {
     const next = tour.getInteractTool() === 'wipe' ? 'orbit' : 'wipe'
     tour.setInteractTool(next)
     syncToolUi(next)
-    showToast(next === 'wipe' ? '已切换：用手指直接在磨砂玻璃上擦开雪夜' : '已切换：自由拖拽与双指缩放 3D 雪夜', 2200)
+    showToast(next === 'wipe' ? '已切换：稳稳擦开磨砂雾窗（3秒后自动缓慢回雾）' : '已切换：自由拖拽与双指缩放 3D 雪夜', 2400)
   })
 
   $('#btn-replay')?.addEventListener('click', () => {
@@ -680,8 +724,8 @@ async function initScene() {
 
   function applyCustomBlessing() {
     currentBlessing = {
-      open: inpOpen.value.trim() || '冬至快乐',
-      main: inpMain.value.trim() || '岁寒有你',
+      open: inpOpen.value.trim() || '冬至大如年',
+      main: inpMain.value.trim() || '人间小团圆',
       sub: inpSub.value.trim(),
       from: inpFrom.value.trim()
     }
@@ -753,6 +797,7 @@ async function initScene() {
     tour.applyState(t)
 
     frostedWindow.material.uniforms.uTime.value = t
+    frostedWindow.tick(dt, t)
 
     const pulse = 0.94 + Math.sin(t * 2.1) * 0.06
     if (meshes.light_cone) meshes.light_cone.material.opacity = 0.62 * pulse
@@ -760,8 +805,27 @@ async function initScene() {
 
     lanternGlowMain.scale.setScalar(lanternGlowMain.userData.baseScale * (0.96 + Math.sin(t * 2.2) * 0.04))
     lanternGlowFar.scale.setScalar(lanternGlowFar.userData.baseScale * (0.96 + Math.cos(t * 1.9) * 0.04))
+    treeWarmAuraCore.scale.setScalar(treeWarmAuraCore.userData.baseScale * (0.97 + Math.sin(t * 1.4) * 0.03))
+    treeWarmAuraBase.scale.setScalar(treeWarmAuraBase.userData.baseScale * (0.97 + Math.cos(t * 1.3) * 0.03))
     treeTopGlow.scale.setScalar(treeTopGlow.userData.baseScale * (0.94 + Math.sin(t * 2.4) * 0.07))
     treeTopFlare.material.rotation = Math.sin(t * 0.7) * 0.16
+
+    // Gentle living breeze sway on the 3-layer watercolor pine tree (subtle phase offset for authentic depth)
+    if (meshes.tree_back) meshes.tree_back.rotation.z = Math.sin(t * 0.65 + 0.8) * 0.006
+    if (meshes.tree_front) meshes.tree_front.rotation.z = Math.sin(t * 0.72) * 0.005
+    if (meshes.tree_fore) {
+      meshes.tree_fore.rotation.z = Math.sin(t * 0.82 - 0.5) * 0.008
+      meshes.tree_fore.position.y = meshes.tree_fore.userData.baseY + Math.sin(t * 0.9) * 0.018
+    }
+
+    for (let i = 0; i < treeMotes.length; i++) {
+      const m = treeMotes[i]
+      const a = m.ang + t * m.speed
+      m.sp.position.x = 2.15 + Math.cos(a) * m.rad
+      m.sp.position.y = m.baseY + Math.sin(t * m.bobSpeed + m.phase) * 0.22
+      m.sp.position.z = -0.55 + Math.sin(a) * m.zAmp
+      m.sp.material.opacity = 0.28 + 0.36 * (0.5 + 0.5 * Math.sin(t * 1.8 + m.phase))
+    }
 
     // Living kittens gentle breathing & bounce
     if (meshes.hero_cats) {

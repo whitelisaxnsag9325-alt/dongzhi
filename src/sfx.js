@@ -4,17 +4,23 @@
  * - Soft airy whoosh on kinetic camera pass-throughs
  * - Adorable synthesized kitten "meow~" + bell when camera greets cats or user taps them
  * - Warm sparkling arpeggio when tapping the tangyuan bowl or finale reveal
+ * - Realistic continuous fingertip-on-frosted-glass rustling friction SFX (velocity-sensitive)
  */
 
 let ctx = null
 let noiseBuf = null
 let sfxEnabled = true
 
+// Persistent subtle wipe-friction audio graph (created lazily on first wipe)
+let wipeNodes = null
+let wipeIdleTimer = null
+
 export function setSfxEnabled(on) {
   sfxEnabled = Boolean(on)
-  if (!sfxEnabled && ctx && ctx.state === 'running') {
-    ctx.suspend().catch(() => {})
-  } else if (sfxEnabled && ctx && ctx.state === 'suspended') {
+  if (!sfxEnabled) {
+    stopWipeSound(true)
+    if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {})
+  } else if (ctx && ctx.state === 'suspended') {
     ctx.resume().catch(() => {})
   }
 }
@@ -25,11 +31,90 @@ export function warmSfx() {
   try {
     if (!ctx) {
       ctx = new AC()
-      noiseBuf = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.9), ctx.sampleRate)
+      // 2.2s smooth pink-tinted white noise buffer for natural organic friction & wind
+      const len = Math.ceil(ctx.sampleRate * 2.2)
+      noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate)
       const data = noiseBuf.getChannelData(0)
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+      let b0 = 0, b1 = 0, b2 = 0
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1
+        b0 = 0.997 * b0 + white * 0.029
+        b1 = 0.985 * b1 + white * 0.032
+        b2 = 0.950 * b2 + white * 0.048
+        data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.42) * 0.72))
+      }
     }
     if (sfxEnabled && ctx.state !== 'running') ctx.resume().catch(() => {})
+  } catch {}
+}
+
+function ensureWipeGraph() {
+  if (!ctx || !noiseBuf || wipeNodes) return
+  try {
+    const src = ctx.createBufferSource()
+    src.buffer = noiseBuf
+    src.loop = true
+
+    // Soft glass frost friction band (~1.6kHz - 3.6kHz) + airy wet finger whisper (~4.8kHz)
+    const hp = ctx.createBiquadFilter()
+    hp.type = 'highpass'
+    hp.frequency.value = 820
+
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.value = 2350
+    bp.Q.value = 1.45
+
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 5400
+
+    const gain = ctx.createGain()
+    gain.gain.value = 0.0001
+
+    src.connect(hp)
+    hp.connect(bp)
+    bp.connect(lp)
+    lp.connect(gain)
+    gain.connect(ctx.destination)
+    src.start()
+
+    wipeNodes = { src, bp, lp, gain }
+  } catch {}
+}
+
+/**
+ * Velocity-reactive fingertip-on-frosted-glass soft rustle ("沙沙"擦玻璃声).
+ * @param {number} speedNorm Normalized finger speed in [0, 1]
+ */
+export function updateWipeSound(speedNorm = 0.35) {
+  if (!sfxEnabled) return
+  warmSfx()
+  if (!ctx || ctx.state !== 'running') return
+  ensureWipeGraph()
+  if (!wipeNodes) return
+
+  const s = Math.max(0, Math.min(1, speedNorm))
+  const now = ctx.currentTime
+  // Whisper-gentle volume curve so it feels tactile and soothing, never harsh
+  const targetGain = s > 0.02 ? 0.009 + Math.pow(s, 0.85) * 0.046 : 0.0001
+  const targetFreq = 1650 + s * 2250
+  const targetLp = 3800 + s * 2800
+
+  wipeNodes.gain.gain.setTargetAtTime(targetGain, now, 0.028)
+  wipeNodes.bp.frequency.setTargetAtTime(targetFreq, now, 0.035)
+  wipeNodes.lp.frequency.setTargetAtTime(targetLp, now, 0.04)
+
+  clearTimeout(wipeIdleTimer)
+  wipeIdleTimer = setTimeout(() => stopWipeSound(false), 110)
+}
+
+export function stopWipeSound(immediate = false) {
+  clearTimeout(wipeIdleTimer)
+  if (!wipeNodes || !ctx) return
+  const now = ctx.currentTime
+  try {
+    wipeNodes.gain.gain.setTargetAtTime(0.0001, now, immediate ? 0.01 : 0.045)
   } catch {}
 }
 

@@ -20,21 +20,21 @@ img = img.crop((left, top, left + target_w, top + target_h))
 # Add warm calligraphy title in the upper-left open sky
 glow_layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
 gd = ImageDraw.Draw(glow_layer)
-font_main = ImageFont.truetype(str(FONT_PATH), 108)
-font_sub = ImageFont.truetype(str(FONT_PATH), 42)
+font_main = ImageFont.truetype(str(FONT_PATH), 92)
+font_sub = ImageFont.truetype(str(FONT_PATH), 38)
 
-title = "冬至安康"
-sub = "长夜有灯，岁寒有你"
+title = "冬至大如年"
+sub = "人间小团圆 · 岁岁常欢愉"
 
-gd.text((318, 42), title, font=font_main, fill=(255, 214, 128, 220))
-gd.text((322, 166), sub, font=font_sub, fill=(140, 200, 255, 200))
+gd.text((135, 58), title, font=font_main, fill=(255, 214, 128, 220))
+gd.text((146, 168), sub, font=font_sub, fill=(140, 200, 255, 200))
 glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(14))
 img = Image.alpha_composite(img, glow_layer)
 
 txt_layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
 td = ImageDraw.Draw(txt_layer)
-td.text((318, 42), title, font=font_main, fill=(255, 246, 218, 255))
-td.text((322, 166), sub, font=font_sub, fill=(238, 246, 255, 245))
+td.text((135, 58), title, font=font_main, fill=(255, 246, 218, 255))
+td.text((146, 168), sub, font=font_sub, fill=(238, 246, 255, 245))
 img = Image.alpha_composite(img, txt_layer)
 
 img.convert("RGB").save(OUT, format="JPEG", quality=88, optimize=True)

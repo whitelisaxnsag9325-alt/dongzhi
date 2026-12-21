@@ -1,8 +1,9 @@
 /**
- * V4 Clean Realistic 2.5D Spatial Depth Layout:
- * - Removed the clashing blue-white leafless back-tree layer; replaced with a single cohesive,
- *   lifelike snow-covered fir winter tree (`layer_tree_front.webp`) with authentic depth & micro fairy lights!
- * - Subtle natural angles so camera glides never expose flat paper edges.
+ * V5 Cozy Watercolor 3-Layer 2.5D Immersive Spatial Depth Layout:
+ * - Unified storybook watercolor/gouache style across sky, snow, lanterns, kittens, and the 3-layer warm tree!
+ * - True 2.5D tree volume: back snowy canopy (z = -1.46) -> solid zero-hole hero warm-lit tree (z = -0.65)
+ *   -> uncropped foreground snow-laden boughs with red berries & warm fairy lights (z = +0.22).
+ * - Tree trunk rests naturally inside a warm-lit snow mound seamlessly blending into snow_ground (zero clipping!).
  */
 
 export const LAYER_DEFS = [
@@ -28,7 +29,7 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 0.90,
-    renderOrder: 5
+    renderOrder: 4
   },
   {
     id: 'light_cone_far',
@@ -40,7 +41,7 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 0.42,
-    renderOrder: 6
+    renderOrder: 5
   },
   {
     id: 'snow_ground',
@@ -52,19 +53,43 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 1.0,
+    renderOrder: 6
+  },
+  {
+    id: 'tree_back',
+    file: './assets/layer_tree_back.webp',
+    size: [5.85, 8.38],
+    position: [2.28, 0.56, -1.46],
+    rotation: [0, -0.05, 0],
+    additive: false,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.92,
     renderOrder: 7
   },
   {
     id: 'tree_front',
     file: './assets/layer_tree_front.webp',
-    size: [5.85, 8.1],
-    position: [2.15, 0.78, -0.65],
-    rotation: [0, -0.06, 0],
+    size: [5.42, 8.36],
+    position: [2.15, 0.62, -0.65],
+    rotation: [0, -0.04, 0],
     additive: false,
     depthWrite: false,
     transparent: true,
     opacity: 1.0,
-    renderOrder: 8
+    renderOrder: 9
+  },
+  {
+    id: 'tree_fore',
+    file: './assets/layer_tree_fore.webp',
+    size: [3.48, 5.42],
+    position: [2.16, 0.24, 0.22],
+    rotation: [0, -0.03, 0],
+    additive: false,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.96,
+    renderOrder: 11
   },
   {
     id: 'lantern_main',
@@ -76,7 +101,7 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 1.0,
-    renderOrder: 9
+    renderOrder: 12
   },
   {
     id: 'light_cone',
@@ -88,7 +113,7 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 0.62,
-    renderOrder: 10
+    renderOrder: 13
   },
   {
     id: 'hero_cats',
@@ -100,6 +125,6 @@ export const LAYER_DEFS = [
     depthWrite: false,
     transparent: true,
     opacity: 1.0,
-    renderOrder: 11
+    renderOrder: 14
   }
 ]
