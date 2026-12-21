@@ -4,24 +4,23 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <meta name="theme-color" content="#081330" />
-  <title>冬至安康 · 2.5D 手绘雪夜祝福</title>
-  <meta name="description" content="长夜有灯，岁寒有你。轻触拆开藏在 2.5D 手绘雪夜里的冬至祝福。" />
-  <meta property="og:title" content="冬至安康 · 送你一场会动的 2.5D 冬夜雪景" />
-  <meta property="og:description" content="长夜有灯，岁寒有你。点开看看藏在雪夜里的冬至祝福。" />
+  <title>冬至快乐 · 起雾玻璃窗里的雪夜</title>
+  <meta name="description" content="轻触穿过起雾的冬夜玻璃窗，去雪夜里看看暖灯与小猫。" />
+  <meta property="og:title" content="冬至快乐 · 起雾玻璃窗里的 2.5D 雪夜" />
+  <meta property="og:description" content="轻触穿过冬夜雾窗，看看雪落梅开与窗上悄然变换的心意。" />
   <meta property="og:image" content="./og-cover.jpg" />
   <meta property="og:type" content="website" />
   <link rel="icon" href="data:," />
   <link rel="preload" href="./assets/CalligraphySC.woff2" as="font" type="font/woff2" crossorigin />
   <style>
-    /* Critical inline shell so first paint is instant even on slow 5G */
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 38%, #152b5e 0%, #091432 62%, #050b1d 100%);
-      color: #f6efe0;
+      background: radial-gradient(circle at 50% 40%, #152b5e 0%, #091432 65%, #050b1d 100%);
+      color: #f4f7fc;
       font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       -webkit-tap-highlight-color: transparent;
       user-select: none;
@@ -36,7 +35,7 @@
       justify-content: center;
       gap: 14px;
       background: radial-gradient(circle at 50% 42%, rgba(20, 42, 92, 0.96) 0%, rgba(7, 16, 40, 0.99) 70%);
-      transition: opacity 0.75s ease, visibility 0.75s ease;
+      transition: opacity 0.65s ease, visibility 0.65s ease;
     }
     #loading.hidden {
       opacity: 0;
@@ -44,10 +43,10 @@
       pointer-events: none;
     }
     .boot-star {
-      font-size: 34px;
-      color: #ffe29a;
-      text-shadow: 0 0 22px rgba(255, 218, 132, 0.85);
-      animation: bootPulse 1.7s ease-in-out infinite;
+      font-size: 32px;
+      color: #d8eeff;
+      text-shadow: 0 0 20px rgba(175, 222, 255, 0.85);
+      animation: bootPulse 1.6s ease-in-out infinite;
     }
     @keyframes bootPulse {
       0%, 100% { transform: scale(0.92); opacity: 0.72; }
@@ -55,9 +54,9 @@
     }
     .boot-msg {
       margin: 0;
-      font-size: 14px;
+      font-size: 13.5px;
       letter-spacing: 0.14em;
-      color: rgba(240, 234, 218, 0.82);
+      color: rgba(232, 242, 255, 0.84);
       text-align: center;
       padding: 0 24px;
       opacity: 0;
@@ -69,9 +68,9 @@
       margin-top: 6px;
       padding: 9px 22px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 224, 156, 0.48);
-      background: rgba(255, 224, 156, 0.14);
-      color: #fff2d1;
+      border: 1px solid rgba(206, 232, 255, 0.5);
+      background: rgba(186, 222, 255, 0.14);
+      color: #eef6ff;
       font-size: 13px;
       letter-spacing: 0.12em;
       cursor: pointer;
@@ -80,111 +79,103 @@
   </style>
 </head>
 <body>
-  <main id="canvas-wrap" aria-label="2.5D 冬至手绘雪夜空间场景"></main>
+  <main id="canvas-wrap" aria-label="2.5D 冬至起雾玻璃窗雪夜场景"></main>
 
   <audio id="bgm" src="./assets/bgm_winter.mp3" preload="none" loop playsinline></audio>
 
-  <!-- Top minimal HUD -->
+  <!-- Ultra-clean top-right sound toggle only (98% pure cinema canvas!) -->
   <header class="hud-top">
-    <div class="stage-pill" id="stage-pill" aria-live="polite">
-      <span class="dot"></span>
-      <span id="stage-label">冬至雪夜</span>
-    </div>
     <button id="btn-sound" class="sound-btn" type="button" aria-label="切换背景音乐" aria-pressed="false">
       <i></i><i></i><i></i><i></i><i></i>
     </button>
   </header>
 
-  <!-- Opening audio-unlock overlay (idle static Camera 1 snowfall behind it) -->
-  <section id="gate" class="gate" aria-label="开启冬至雪夜祝福">
-    <div class="gate-card" id="gate-card" role="button" tabindex="0">
-      <div class="gate-spark">✦</div>
-      <p class="gate-eyebrow">WINTER SOLSTICE · 2.5D</p>
-      <h1 class="gate-title" id="gate-title">冬至安康</h1>
-      <p class="gate-sub" id="gate-sub">长夜有灯，岁寒有你</p>
-      <span class="gate-cta">
-        <span class="cta-ring"></span>
-        <span>轻触拆开冬至雪夜</span>
-      </span>
-      <p class="gate-note">建议开启声音 · 14.5 秒空间玻璃穿镜运镜</p>
-    </div>
+  <!-- Minimal unobstructed opening audio-unlock trigger positioned low so the foggy glass lettering shines directly! -->
+  <section id="gate" class="gate" aria-label="推开冬至起雾玻璃窗">
+    <button id="gate-card" class="gate-pill" type="button">
+      <span class="cta-ring"></span>
+      <span class="gate-dot">✦</span>
+      <span>轻触穿过冬夜雾窗</span>
+    </button>
+    <p class="gate-note">建议开启声音 · 穿窗而入，静看雪落</p>
   </section>
 
-  <!-- Bottom lightweight controls (appear smoothly after opening) -->
+  <!-- Bottom whisper-quiet glass controls (appear only after tour concludes) -->
   <nav class="hud-bottom" id="hud-bottom" aria-label="冬至互动操作">
+    <button id="btn-mode" class="pill-btn pill-active" type="button" title="切换手指擦玻璃或3D观景">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1M7.7 16.3l-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1" /></svg>
+      <span id="mode-text">擦玻璃中</span>
+    </button>
     <button id="btn-replay" class="pill-btn" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.7M4 4v4.7h4.7" /></svg>
-      <span>重播运镜</span>
+      <span>重播</span>
     </button>
     <button id="btn-custom" class="pill-btn pill-gold" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-      <span>定制我的祝福链接</span>
+      <span>写我的玻璃字</span>
     </button>
   </nav>
 
-  <!-- Free-roam drag hint -->
-  <div id="drag-hint" class="drag-hint" aria-hidden="true">轻拖屏幕可 3D 环顾雪夜 · 双指或滚轮缩放</div>
+  <!-- Soft interactive hint -->
+  <div id="drag-hint" class="drag-hint" aria-hidden="true">用手指在雾玻璃上擦一擦，或切到 3D 观景</div>
 
-  <!-- Custom Blessing Link Modal -->
+  <!-- Custom Window Lettering Modal -->
   <div id="modal" class="modal" aria-hidden="true">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
       <button id="modal-close" class="modal-x" type="button" aria-label="关闭弹窗">×</button>
-      <h2 id="modal-heading" class="modal-title">定制你的专属冬至链接</h2>
-      <p class="modal-desc">修改祝福语即可实时预览，复制链接发送给 TA 就能看到专属雪夜彩蛋。</p>
+      <h2 id="modal-heading" class="modal-title">在冬夜雾玻璃上写下你的话</h2>
+      <p class="modal-desc">开场与结尾两面起雾玻璃都可自定义，生成链接发给 TA 即可体验专属穿窗惊喜。</p>
       <form id="custom-form" class="custom-form">
         <label>
-          <span>高空祝福大字（全景彩蛋）</span>
-          <input id="inp-main" type="text" maxlength="14" placeholder="如：冬至安康" />
+          <span>开场玻璃手指划字</span>
+          <input id="inp-open" type="text" maxlength="10" placeholder="如：冬至快乐" />
         </label>
         <label>
-          <span>暖心副标题</span>
-          <input id="inp-sub" type="text" maxlength="28" placeholder="如：长夜有灯，岁寒有你" />
+          <span>结尾退窗主字（切换后的彩蛋）</span>
+          <input id="inp-main" type="text" maxlength="12" placeholder="如：岁寒有你" />
+        </label>
+        <label>
+          <span>结尾第二行小字（选填）</span>
+          <input id="inp-sub" type="text" maxlength="20" placeholder="如：冬至安康" />
         </label>
         <label>
           <span>落款署名（选填）</span>
-          <input id="inp-from" type="text" maxlength="16" placeholder="如：你的名字" />
-        </label>
-        <label>
-          <span>开篇侧视角手写字</span>
-          <input id="inp-open" type="text" maxlength="12" placeholder="如：冬至快乐" />
+          <input id="inp-from" type="text" maxlength="14" placeholder="如：你的名字" />
         </label>
         <div class="modal-actions">
           <button id="btn-apply-preview" type="button" class="btn-secondary">仅预览效果</button>
-          <button id="btn-copy-link" type="submit" class="btn-primary">生成并复制专属链接</button>
+          <button id="btn-copy-link" type="submit" class="btn-primary">生成并复制链接</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- Toast feedback -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- Initial resilient loading screen -->
   <div id="loading">
-    <span class="boot-star">✦</span>
-    <p class="boot-msg" id="boot-msg">正在点亮冬至雪夜…</p>
+    <span class="boot-star">❄</span>
+    <p class="boot-msg" id="boot-msg">正在凝结冬夜雾窗…</p>
     <button class="boot-retry" id="boot-retry" type="button">轻触重新加载</button>
   </div>
 
-  <!-- Inline boot watchdog (executes even if external JS stalls on slow 5G) -->
+  <!-- Inline boot watchdog (runs even if external JS stalls on slow domestic 5G) -->
   <script>
     (function () {
       var msg = document.getElementById('boot-msg');
       var retry = document.getElementById('boot-retry');
       if (retry) {
         retry.onclick = function () {
-          var sep = location.search ? '&' : '?';
           var cleanSearch = location.search.replace(/([?&])_r=\d+/g, '$1').replace(/[?&]$/, '');
           location.replace(location.pathname + cleanSearch + (cleanSearch ? '&' : '?') + '_r=' + Date.now());
         };
       }
       setTimeout(function () {
         if (!window.__bootOk && msg) {
-          msg.textContent = '正在为你绘制冬至雪夜，请稍候…';
+          msg.textContent = '正在为你推开冬夜雪景，请稍候…';
           msg.classList.add('show');
         }
-      }, 2600);
+      }, 2400);
       setTimeout(function () {
         if (!window.__bootOk && msg && retry) {
           msg.textContent = '当前 5G 网络稍慢，可轻触重试或切换网络打开';

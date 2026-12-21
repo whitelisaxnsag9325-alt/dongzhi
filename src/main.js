@@ -1,19 +1,14 @@
 import './style.css'
 import * as THREE from 'three'
 import gsap from 'gsap'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { LAYER_DEFS } from './layers.config.js'
 import { createCameraTour } from './camera.tour.js'
 import {
   readBlessingFromUrl,
   buildShareUrl,
-  createTextLayerPair,
-  createGlassTextMaterial,
+  createFrostedWindowGlass,
   createMeowTexture
-} from './text.layer.js'
+} from './window.glass.js'
 import { loadTextureWithMirrors, prefetchAudioBlob } from './cdn.js'
 import {
   warmSfx,
@@ -27,20 +22,12 @@ import {
 const $ = (sel) => document.querySelector(sel)
 const isMobile = /Mobi|Android|iPhone|iPad|MicroMessenger/i.test(navigator.userAgent) || window.innerWidth < 768
 
-// Prevent duplicate mount if multiple CDN mirrors resolve simultaneously
+// Prevent duplicate mount when multiple CDN mirrors resolve concurrently
 const SHOULD_MOUNT = !window.__winterSolsticeMounted
 if (SHOULD_MOUNT) window.__winterSolsticeMounted = true
 
 let currentBlessing = readBlessingFromUrl()
-
-function syncGateCopy(b) {
-  const gt = $('#gate-title')
-  const gs = $('#gate-sub')
-  if (gt) gt.textContent = b.main
-  if (gs) gs.textContent = b.from ? `${b.sub} · ${b.from}` : b.sub
-  document.title = `${b.main} · 2.5D 手绘冬至雪夜`
-}
-syncGateCopy(currentBlessing)
+document.title = `${currentBlessing.open} · 起雾玻璃窗里的冬夜`
 
 let toastTimer = null
 function showToast(text, duration = 2600) {
@@ -52,7 +39,7 @@ function showToast(text, duration = 2600) {
   toastTimer = setTimeout(() => el.classList.remove('show'), duration)
 }
 
-// ---------- Procedural Painterly Textures (Zero extra network requests!) ----------
+// ---------- Zero-Bloom High-Luminance Procedural Painterly Sprites (Rock-Solid 60 FPS on Mobile!) ----------
 
 function makeSoftDiscTexture(stops, size = 128) {
   const c = document.createElement('canvas')
@@ -68,26 +55,67 @@ function makeSoftDiscTexture(stops, size = 128) {
   return tex
 }
 
-function makeStarSparkleTexture(size = 128) {
+/**
+ * Hand-painted cozy yellow 5-point star sticker (1:1 homage to Mental Canvas reference f_03 & f_14!)
+ */
+function makeYellowStarTexture(size = 128) {
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  const ctx = c.getContext('2d')
+  const cx = size / 2
+  const cy = size / 2
+
+  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.48)
+  glow.addColorStop(0, 'rgba(255, 246, 175, 0.85)')
+  glow.addColorStop(0.45, 'rgba(255, 224, 118, 0.25)')
+  glow.addColorStop(1, 'rgba(255, 210, 90, 0)')
+  ctx.fillStyle = glow
+  ctx.fillRect(0, 0, size, size)
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.fillStyle = '#fff5a8'
+  ctx.shadowColor = 'rgba(255, 232, 128, 0.95)'
+  ctx.shadowBlur = 12
+  ctx.beginPath()
+  const outer = size * 0.28
+  const inner = size * 0.13
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outer : inner
+    const a = (i * Math.PI) / 5 - Math.PI / 2
+    const x = Math.cos(a) * r
+    const y = Math.sin(a) * r
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function makeStarFlareTexture(size = 128) {
   const c = document.createElement('canvas')
   c.width = c.height = size
   const ctx = c.getContext('2d')
   const r = size / 2
   const g = ctx.createRadialGradient(r, r, 0, r, r, r)
   g.addColorStop(0.0, 'rgba(255,255,255,1)')
-  g.addColorStop(0.22, 'rgba(255,244,205,0.75)')
-  g.addColorStop(0.55, 'rgba(255,215,140,0.16)')
+  g.addColorStop(0.24, 'rgba(255,244,205,0.78)')
+  g.addColorStop(0.58, 'rgba(255,215,140,0.18)')
   g.addColorStop(1.0, 'rgba(255,200,120,0)')
   ctx.fillStyle = g
   ctx.fillRect(0, 0, size, size)
 
-  // Crisp 4-point star flare
   ctx.save()
   ctx.translate(r, r)
   ctx.fillStyle = 'rgba(255,255,255,0.92)'
   for (let i = 0; i < 2; i++) {
     ctx.beginPath()
-    ctx.ellipse(0, 0, r * 0.82, r * 0.065, (i * Math.PI) / 2, 0, Math.PI * 2)
+    ctx.ellipse(0, 0, r * 0.84, r * 0.07, (i * Math.PI) / 2, 0, Math.PI * 2)
     ctx.fill()
   }
   ctx.restore()
@@ -96,10 +124,6 @@ function makeStarSparkleTexture(size = 128) {
   return tex
 }
 
-/**
- * Hand-drawn delicate 6-pointed crystalline winter snowflake cutout (3 variants)
- * inspired directly by the floating snowflakes in the Mental Canvas reference video!
- */
 function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
   const c = document.createElement('canvas')
   c.width = c.height = size
@@ -108,9 +132,8 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
   const cy = size / 2
   const R = size * 0.40
 
-  // Subtle pastel snow mist glow
-  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.15)
-  halo.addColorStop(0, 'rgba(230, 245, 255, 0.32)')
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.12)
+  halo.addColorStop(0, 'rgba(232, 246, 255, 0.30)')
   halo.addColorStop(0.6, 'rgba(180, 220, 255, 0.08)')
   halo.addColorStop(1, 'rgba(180, 220, 255, 0)')
   ctx.fillStyle = halo
@@ -118,7 +141,7 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
 
   ctx.save()
   ctx.translate(cx, cy)
-  ctx.strokeStyle = 'rgba(240, 248, 255, 0.94)'
+  ctx.strokeStyle = 'rgba(242, 249, 255, 0.94)'
   ctx.fillStyle = 'rgba(248, 252, 255, 0.92)'
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
@@ -128,15 +151,12 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
   for (let k = 0; k < 6; k++) {
     ctx.save()
     ctx.rotate((k * Math.PI) / 3)
-
-    // Main crystal spine
     ctx.lineWidth = variant === 1 ? 3.2 : 3.8
     ctx.beginPath()
     ctx.moveTo(0, 0)
     ctx.lineTo(0, -R)
     ctx.stroke()
 
-    // Branch chevrons
     const branches = variant === 0 ? [0.36, 0.64, 0.84] : variant === 1 ? [0.42, 0.72] : [0.32, 0.58, 0.80]
     branches.forEach((f, idx) => {
       const y = -R * f
@@ -150,12 +170,10 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
       ctx.stroke()
     })
 
-    // Tip diamond or tiny snow bead
     ctx.beginPath()
     ctx.arc(0, -R, variant === 2 ? 4.2 : 3.0, 0, Math.PI * 2)
     ctx.fill()
 
-    // Inner hexagonal lace ring
     if (variant !== 1) {
       const ir = R * 0.28
       ctx.lineWidth = 2.0
@@ -168,7 +186,7 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
   }
 
   ctx.beginPath()
-  ctx.arc(0, 0, 5.2, 0, Math.PI * 2)
+  ctx.arc(0, 0, 5.0, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 
@@ -177,9 +195,6 @@ function makeCrystalSnowflakeTexture(variant = 0, size = 192) {
   return tex
 }
 
-/**
- * Hand-painted heart sticker texture for kitten tap reactions!
- */
 function makeHeartTexture(size = 96) {
   const c = document.createElement('canvas')
   c.width = c.height = size
@@ -207,10 +222,6 @@ function makeHeartTexture(size = 96) {
   return tex
 }
 
-/**
- * Midground dreamy silhouetted snow-dusted wooden utility pole & power lines
- * (Adds signature Mental Canvas mid-ground depth that stays visible behind the tree & lamps!)
- */
 function makeUtilityPoleTexture() {
   const w = 1024
   const h = 1024
@@ -220,42 +231,29 @@ function makeUtilityPoleTexture() {
   const ctx = c.getContext('2d')
   ctx.clearRect(0, 0, w, h)
 
-  // Soft painterly silhouetted wooden pole on left-third
   ctx.save()
   ctx.shadowColor = 'rgba(6, 14, 38, 0.65)'
   ctx.shadowBlur = 14
-  ctx.fillStyle = 'rgba(14, 24, 52, 0.84)'
-
-  // Main pole
+  ctx.fillStyle = 'rgba(12, 22, 48, 0.82)'
   ctx.beginPath()
-  ctx.moveTo(268, 120)
+  ctx.moveTo(270, 120)
   ctx.lineTo(294, 120)
-  ctx.lineTo(312, 1000)
-  ctx.lineTo(256, 1000)
+  ctx.lineTo(310, 1000)
+  ctx.lineTo(258, 1000)
   ctx.closePath()
   ctx.fill()
+  ctx.fillRect(162, 208, 240, 16)
+  ctx.fillRect(188, 294, 190, 13)
 
-  // Two cross-arms
-  ctx.fillRect(156, 206, 250, 18)
-  ctx.fillRect(184, 294, 198, 15)
+  ctx.fillStyle = 'rgba(182, 206, 238, 0.34)'
+  ctx.fillRect(166, 203, 232, 4.5)
+  ctx.fillRect(192, 290, 182, 4)
 
-  // Snow dust resting gently along top of cross-arms (subtle atmospheric mist)
-  ctx.fillStyle = 'rgba(182, 206, 238, 0.36)'
-  ctx.fillRect(160, 201, 242, 5)
-  ctx.fillRect(188, 289, 190, 4)
-
-  // Little porcelain insulators
-  ctx.fillStyle = 'rgba(20, 32, 64, 0.9)'
-  for (const x of [176, 226, 336, 384]) {
-    ctx.fillRect(x - 5, 192, 10, 15)
-  }
-
-  // Sweeping catenary winter power lines fading softly into right mist
   const drawWire = (x0, y0, cx, cy, x1, y1, lw) => {
     const g = ctx.createLinearGradient(x0, y0, x1, y1)
-    g.addColorStop(0, 'rgba(18, 30, 62, 0.72)')
-    g.addColorStop(0.65, 'rgba(26, 44, 84, 0.42)')
-    g.addColorStop(1, 'rgba(26, 44, 84, 0.0)')
+    g.addColorStop(0, 'rgba(16, 28, 58, 0.68)')
+    g.addColorStop(0.65, 'rgba(24, 42, 82, 0.38)')
+    g.addColorStop(1, 'rgba(24, 42, 82, 0.0)')
     ctx.strokeStyle = g
     ctx.lineWidth = lw
     ctx.beginPath()
@@ -263,11 +261,10 @@ function makeUtilityPoleTexture() {
     ctx.quadraticCurveTo(cx, cy, x1, y1)
     ctx.stroke()
   }
-  drawWire(176, 200, 0, 260, -20, 240, 3.2)
-  drawWire(226, 200, 580, 340, 1010, 220, 3.0)
-  drawWire(336, 200, 640, 325, 1010, 260, 2.5)
-  drawWire(384, 200, 680, 365, 1010, 315, 2.2)
-  drawWire(205, 296, 610, 435, 1010, 365, 2.2)
+  drawWire(176, 202, 0, 260, -20, 240, 3.0)
+  drawWire(226, 202, 580, 338, 1010, 220, 2.8)
+  drawWire(336, 202, 640, 322, 1010, 260, 2.4)
+  drawWire(384, 202, 680, 362, 1010, 315, 2.0)
   ctx.restore()
 
   const tex = new THREE.CanvasTexture(c)
@@ -276,36 +273,34 @@ function makeUtilityPoleTexture() {
 }
 
 /**
- * 3D Swirling Luminous Golden Ribbon wrapped around the tree (true 3D TubeGeometry + animated glow shader!)
+ * Delicate gossamer 3D golden light ribbon swirling gracefully around the tree
+ * (Lighter & silkier than V2 so it enhances the snowy branches like Mental Canvas f_03!)
  */
 function createTreeLightRibbon() {
   const pts = []
-  const steps = 110
-  const turns = 3.85
+  const steps = 100
+  const turns = 3.75
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
     const angle = t * Math.PI * 2 * turns - 0.8
-    const y = -2.35 + t * 6.25
-    // Cone radius tapers gently up to the star crown
-    const radius = 2.55 * (1 - t * 0.86) + 0.16
+    const y = -2.25 + t * 6.3
+    const radius = 2.62 * (1 - t * 0.86) + 0.16
     pts.push(
       new THREE.Vector3(
-        2.25 + Math.cos(angle) * radius,
+        2.18 + Math.cos(angle) * radius,
         y,
         -0.78 + Math.sin(angle) * radius * 0.56
       )
     )
   }
   const curve = new THREE.CatmullRomCurve3(pts)
-  const geo = new THREE.TubeGeometry(curve, 160, 0.048, 8, false)
+  const geo = new THREE.TubeGeometry(curve, 140, 0.036, 6, false)
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {
-      uTime: { value: 0 }
-    },
+    uniforms: { uTime: { value: 0 } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormalV;
@@ -320,17 +315,13 @@ function createTreeLightRibbon() {
       varying vec2 vUv;
       varying vec3 vNormalV;
       void main() {
-        // Taper gracefully at both ends
         float ends = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.90, vUv.x);
-        // Flowing golden comet pulses gliding upward around the tree
-        float pulse1 = pow(0.5 + 0.5 * sin(vUv.x * 26.0 - uTime * 3.4), 3.0);
-        float pulse2 = pow(0.5 + 0.5 * sin(vUv.x * 11.0 - uTime * 1.9 + 1.4), 4.0);
-        float core = 0.26 + 0.52 * pulse1 + 0.48 * pulse2;
-        // Soft cylindrical edge falloff
-        float cyl = pow(abs(vNormalV.z), 0.75);
-        vec3 warmGold = mix(vec3(1.0, 0.72, 0.28), vec3(1.0, 0.96, 0.78), pulse2);
-        float alpha = ends * core * cyl * 0.78;
-        gl_FragColor = vec4(warmGold * (0.95 + 0.55 * pulse2), alpha);
+        float p1 = pow(0.5 + 0.5 * sin(vUv.x * 24.0 - uTime * 3.1), 3.0);
+        float p2 = pow(0.5 + 0.5 * sin(vUv.x * 10.0 - uTime * 1.8 + 1.2), 4.0);
+        float cyl = pow(abs(vNormalV.z), 0.7);
+        vec3 col = mix(vec3(1.0, 0.76, 0.34), vec3(1.0, 0.96, 0.80), p2);
+        float alpha = ends * (0.24 + 0.44 * p1 + 0.38 * p2) * cyl * 0.68;
+        gl_FragColor = vec4(col, alpha);
       }
     `
   })
@@ -348,8 +339,7 @@ let bgmUsingBlob = false
 
 function syncSoundUi() {
   if (!soundBtn || !bgm) return
-  const playing = !bgm.paused && !bgm.ended
-  soundBtn.setAttribute('aria-pressed', String(playing))
+  soundBtn.setAttribute('aria-pressed', String(!bgm.paused && !bgm.ended))
 }
 
 function switchToBlob(url) {
@@ -406,8 +396,7 @@ function playBgm() {
   audioWanted = true
   setSfxEnabled(true)
   warmSfx()
-  if (!bgm) return
-  bgm.play()?.then(syncSoundUi).catch(syncSoundUi)
+  bgm?.play()?.then(syncSoundUi).catch(syncSoundUi)
 }
 
 function toggleBgm() {
@@ -443,7 +432,7 @@ soundBtn?.addEventListener('click', (e) => {
   toggleBgm()
 })
 
-// ---------- Main 2.5D Three.js Scene ----------
+// ---------- Main Zero-Bloom 60-FPS Three.js Scene ----------
 async function initScene() {
   await Promise.race([
     document.fonts?.load('400 48px CalligraphySC').catch(() => {}),
@@ -456,89 +445,63 @@ async function initScene() {
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0x07122c)
-  scene.fog = new THREE.FogExp2(0x0a193d, 0.015)
+  scene.fog = new THREE.FogExp2(0x0a193d, 0.014)
 
   const camera = new THREE.PerspectiveCamera(45, width / Math.max(height, 1), 0.1, 70)
 
+  // Direct single-pass WebGL rendering (ZERO EffectComposer/Bloom FBO passes -> silky 60 FPS on mobile WeChat!)
   const renderer = new THREE.WebGLRenderer({
     antialias: !isMobile,
     powerPreference: 'high-performance',
     alpha: false
   })
-  const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.35 : 1.55)
+  const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.45 : 1.75)
   renderer.setPixelRatio(dpr)
   renderer.setSize(width, height)
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.06
   renderer.outputColorSpace = THREE.SRGBColorSpace
   wrap.appendChild(renderer.domElement)
 
-  const composer = new EffectComposer(renderer)
-  composer.setPixelRatio(dpr)
-  composer.setSize(width, height)
-  composer.addPass(new RenderPass(scene, camera))
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.44, 0.65, 0.70)
-  composer.addPass(bloomPass)
-  composer.addPass(new OutputPass())
-
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4)
 
-  // Parallel multi-CDN loading of all 7 WebP layers
+  // Parallel multi-CDN loading of all 7 compact WebP layers
   const uniqueFiles = [...new Set(LAYER_DEFS.filter((d) => d.file).map((d) => d.file))]
   const loadedEntries = await Promise.all(
     uniqueFiles.map(async (file) => [file, await loadTextureWithMirrors(THREE, file, maxAniso)])
   )
   const textureMap = new Map(loadedEntries)
 
-  // Three frosted-glass spatial calligraphy textures
-  const textPair = createTextLayerPair(currentBlessing)
-
   const meshes = {}
-  const glassMats = []
-
   for (const def of LAYER_DEFS) {
-    let map = null
-    if (def.dynamic === 'opening') map = textPair.openTexture
-    else if (def.dynamic === 'mid') map = textPair.midTexture
-    else if (def.dynamic === 'finale') map = textPair.finaleTexture
-    else map = textureMap.get(def.file)
-
+    const map = textureMap.get(def.file)
     const geom = new THREE.PlaneGeometry(def.size[0], def.size[1])
-    let mat
-    if (def.glass) {
-      mat = createGlassTextMaterial(map, def.opacity)
-      glassMats.push(mat)
-    } else {
-      mat = new THREE.MeshBasicMaterial({
-        map,
-        transparent: def.transparent,
-        opacity: def.opacity,
-        depthWrite: def.depthWrite,
-        blending: def.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-        side: THREE.DoubleSide
-      })
-    }
+    const mat = new THREE.MeshBasicMaterial({
+      map,
+      transparent: def.transparent,
+      opacity: def.opacity,
+      depthWrite: def.depthWrite,
+      blending: def.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      side: THREE.DoubleSide
+    })
     const mesh = new THREE.Mesh(geom, mat)
     mesh.position.set(...def.position)
     mesh.rotation.set(...def.rotation)
     mesh.renderOrder = def.renderOrder
-    mesh.userData = {
-      baseY: def.position[1],
-      baseX: def.position[0],
-      baseRotZ: def.rotation[2],
-      baseOpacity: def.opacity
-    }
+    mesh.userData = { baseY: def.position[1], baseOpacity: def.opacity }
     scene.add(mesh)
     meshes[def.id] = mesh
   }
 
-  // Midground atmospheric winter utility pole & sagging wires positioned cleanly on the far left
+  // Authentic Frosted Winter Window Pane placed physically at z = 7.4!
+  const frostedWindow = createFrostedWindowGlass(currentBlessing)
+  scene.add(frostedWindow.mesh)
+
+  // Midground atmospheric winter utility pole on far left
   const poleMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(10.5, 10.5),
     new THREE.MeshBasicMaterial({
       map: makeUtilityPoleTexture(),
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.5,
       depthWrite: false
     })
   )
@@ -547,19 +510,27 @@ async function initScene() {
   poleMesh.renderOrder = 3
   scene.add(poleMesh)
 
-  // 3D Swirling Luminous Golden Light Ribbon orbiting around the Winter Plum-Pine Tree!
+  // Gossamer 3D swirling golden light ribbon
   const treeRibbon = createTreeLightRibbon()
   scene.add(treeRibbon)
 
-  // Exponential soft glow disc + crisp 4-point star flare textures
+  // Vibrant bokeh orb, warm halo, star flare & cozy 5-point yellow star textures
+  const bokehOrbTex = makeSoftDiscTexture([
+    [0.0, 'rgba(255, 255, 255, 1.0)'],
+    [0.24, 'rgba(255, 255, 255, 0.88)'],
+    [0.52, 'rgba(255, 255, 255, 0.34)'],
+    [0.82, 'rgba(255, 255, 255, 0.06)'],
+    [1.0, 'rgba(255, 255, 255, 0.0)']
+  ])
   const warmGlowTex = makeSoftDiscTexture([
-    [0.0, 'rgba(255, 248, 222, 0.94)'],
-    [0.18, 'rgba(255, 222, 148, 0.54)'],
-    [0.44, 'rgba(255, 188, 96, 0.16)'],
-    [0.74, 'rgba(255, 160, 72, 0.03)'],
+    [0.0, 'rgba(255, 248, 222, 0.96)'],
+    [0.20, 'rgba(255, 222, 148, 0.56)'],
+    [0.48, 'rgba(255, 188, 96, 0.18)'],
+    [0.78, 'rgba(255, 160, 72, 0.03)'],
     [1.0, 'rgba(255, 150, 60, 0.0)']
   ])
-  const starFlareTex = makeStarSparkleTexture(128)
+  const yellowStarTex = makeYellowStarTexture(128)
+  const starFlareTex = makeStarFlareTexture(128)
   const snowDotTex = makeSoftDiscTexture([
     [0.0, 'rgba(255,255,255,1)'],
     [0.36, 'rgba(235,245,255,0.82)'],
@@ -567,7 +538,7 @@ async function initScene() {
     [1.0, 'rgba(160,200,255,0)']
   ], 64)
 
-  const makeGlowSprite = (x, y, z, scale, opacity = 0.72, tex = warmGlowTex, color = 0xffffff) => {
+  const makeSprite = (x, y, z, scale, opacity, tex, color = 0xffffff, additive = true) => {
     const sp = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: tex,
@@ -575,7 +546,7 @@ async function initScene() {
         transparent: true,
         opacity,
         depthWrite: false,
-        blending: THREE.AdditiveBlending
+        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
       })
     )
     sp.position.set(x, y, z)
@@ -586,55 +557,48 @@ async function initScene() {
     return sp
   }
 
-  const lanternGlowMain = makeGlowSprite(-2.55, 0.74, 0.74, 1.85, 0.72)
-  const lanternGlowFar = makeGlowSprite(-0.45, 0.16, -1.72, 1.25, 0.52)
-  const treeStarGlow = makeGlowSprite(2.25, 4.02, -0.44, 1.85, 0.76)
-  const treeStarFlare = makeGlowSprite(2.25, 4.02, -0.40, 1.45, 0.90, starFlareTex, 0xfff5d4)
+  const lanternGlowMain = makeSprite(-2.48, 0.80, 0.74, 2.0, 0.78, warmGlowTex)
+  const lanternGlowFar = makeSprite(-0.38, 0.22, -1.72, 1.35, 0.56, warmGlowTex)
+  const treeStarGlow = makeSprite(2.18, 4.24, -0.44, 2.1, 0.82, warmGlowTex)
+  const treeStarTop = makeSprite(2.18, 4.24, -0.38, 1.12, 0.96, yellowStarTex, 0xffffff, false)
+  const treeStarFlare = makeSprite(2.18, 4.24, -0.36, 1.55, 0.82, starFlareTex, 0xfff5d4)
 
-  // Dynamic Twinkling Fairy Light Orbs & 4-Point Sparkles draped across the 3D tree canopy!
+  // Vibrant Mental Canvas Neon Bokeh Tree Orbs (Red, Cyan, Magenta-Pink, Warm Yellow) + Cute 5-Point Stars!
   const fairyLights = []
-  const lightPalette = [0xffe08a, 0xff6e7a, 0x7fd4ff, 0xffefc2]
-  const fairyCount = isMobile ? 30 : 44
+  const vividPalette = [0xff4d5a, 0x4de6ff, 0xf27dff, 0xffe46b, 0x69b8ff, 0xff8a65]
+  const fairyCount = isMobile ? 38 : 52
   for (let i = 0; i < fairyCount; i++) {
     const u = i / fairyCount
-    const y = -2.05 + u * 5.65
-    const maxR = 2.25 * (1 - u * 0.84) + 0.18
-    const ang = i * 2.39996 // golden angle distribution
-    const r = maxR * (0.52 + 0.48 * Math.sqrt((i * 7 % 11) / 11))
-    const x = 2.25 + Math.cos(ang) * r
-    const z = -0.50 + Math.sin(ang) * r * 0.34
-    const useStar = i % 3 === 0
-    const col = lightPalette[i % lightPalette.length]
-    const sc = useStar ? 0.34 + (i % 4) * 0.08 : 0.24 + (i % 3) * 0.07
-    const sp = makeGlowSprite(x, y, z, sc, 0.85, useStar ? starFlareTex : warmGlowTex, col)
+    const y = -2.05 + u * 5.85
+    const maxR = 2.35 * (1 - u * 0.84) + 0.16
+    const ang = i * 2.39996
+    const r = maxR * (0.48 + 0.52 * Math.sqrt(((i * 7) % 11) / 11))
+    const x = 2.18 + Math.cos(ang) * r
+    const z = -0.48 + Math.sin(ang) * r * 0.36
+    const isStar = i % 4 === 0
+    const col = isStar ? 0xffffff : vividPalette[i % vividPalette.length]
+    const sc = isStar ? 0.34 + (i % 3) * 0.08 : 0.38 + (i % 4) * 0.09
+    const sp = makeSprite(x, y, z, sc, isStar ? 0.92 : 0.84, isStar ? yellowStarTex : bokehOrbTex, col, !isStar)
     sp.renderOrder = 13
-    fairyLights.push({
-      sp,
-      baseScale: sc,
-      speed: 1.8 + (i % 7) * 0.42,
-      phase: i * 1.13
-    })
+    fairyLights.push({ sp, baseScale: sc, speed: 1.7 + (i % 7) * 0.42, phase: i * 1.13 })
   }
 
-  // 18 Layered 3D Hand-Painted Crystalline Snowflakes (foreground, midground & background parallax!)
+  // 16 Layered Hand-Painted Crystalline Snowflakes
   const flakeTextures = [0, 1, 2].map((v) => makeCrystalSnowflakeTexture(v))
   const heroFlakes = []
   const flakeSpecs = [
-    // Foreground pass-through flakes (create dramatic depth as camera flies past!)
-    [-3.6, 2.8, 3.6, 0.62], [-0.4, 2.3, 3.2, 0.52], [1.9, 3.2, 2.6, 0.58],
-    [-2.8, -0.3, 3.4, 0.46], [3.6, 0.6, 2.4, 0.56],
-    // Midground around streetlamps, kittens & plum tree (1:1 homage to Mental Canvas reference!)
-    [-3.4, 0.85, 1.35, 0.56], [-0.95, 0.25, 1.55, 0.50], [-1.35, 1.75, 0.35, 0.44],
-    [0.25, 1.25, 0.65, 0.54], [0.55, 3.45, -0.25, 0.60], [3.95, 2.45, -0.15, 0.64],
-    [4.25, -0.35, 0.25, 0.52], [-4.5, 2.6, -0.8, 0.68], [-0.2, 4.1, -1.5, 0.64],
-    // Background spacious sky flakes
-    [-5.2, 4.0, -3.4, 0.78], [4.9, 4.3, -2.8, 0.82], [-2.2, 4.8, -3.2, 0.70], [1.4, 4.6, -3.5, 0.72]
+    [-3.4, 2.7, 3.3, 0.56], [-0.4, 2.2, 2.9, 0.48], [1.9, 3.1, 2.5, 0.54],
+    [-2.7, -0.3, 3.1, 0.44], [3.6, 0.6, 2.3, 0.52],
+    [-3.3, 0.85, 1.35, 0.52], [-0.95, 0.25, 1.55, 0.48], [-1.35, 1.75, 0.35, 0.42],
+    [0.25, 1.25, 0.65, 0.50], [0.55, 3.45, -0.25, 0.58], [3.95, 2.45, -0.15, 0.60],
+    [4.25, -0.35, 0.25, 0.50], [-4.5, 2.6, -0.8, 0.64], [-0.2, 4.1, -1.5, 0.60],
+    [-5.0, 4.0, -3.4, 0.72], [4.9, 4.3, -2.8, 0.76]
   ]
   flakeSpecs.forEach(([x, y, z, size], idx) => {
     const mat = new THREE.MeshBasicMaterial({
       map: flakeTextures[idx % flakeTextures.length],
       transparent: true,
-      opacity: z > 2.0 ? 0.62 : 0.82,
+      opacity: z > 2.0 ? 0.58 : 0.80,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide
@@ -647,55 +611,53 @@ async function initScene() {
     heroFlakes.push({
       mesh: m,
       baseX: x,
-      baseY: y,
       speedY: 0.14 + (idx % 5) * 0.045,
       rotSpeed: (idx % 2 === 0 ? 1 : -1) * (0.22 + (idx % 4) * 0.08),
       phase: idx * 1.37
     })
   })
 
-  // Floating Ambient Bokeh Light Orbs (soft depth glow across the winter night)
-  const bokehCount = isMobile ? 16 : 26
+  // Dreamy Shallow-DOF Background Neon Bokeh Orbs (purple/pink/cyan/amber like reference f_06 & f_08!)
+  const bokehCount = isMobile ? 20 : 30
   const bokehOrbs = []
+  const bgBokehColors = [0xd67bff, 0x70c8ff, 0xffe092, 0xff6b7a, 0xffffff]
   for (let i = 0; i < bokehCount; i++) {
-    const col = i % 3 === 0 ? 0xffe49c : i % 3 === 1 ? 0x9fd4ff : 0xffb6c0
-    const sc = 0.55 + Math.random() * 0.85
+    const col = bgBokehColors[i % bgBokehColors.length]
+    const sc = 0.68 + Math.random() * 1.1
     const x = (Math.random() - 0.5) * 16
-    const y = -1.6 + Math.random() * 7.2
-    const z = -4.2 + Math.random() * 6.5
-    const sp = makeGlowSprite(x, y, z, sc, 0.16 + Math.random() * 0.16, warmGlowTex, col)
+    const y = -1.2 + Math.random() * 6.8
+    const z = -4.8 + Math.random() * 5.2
+    const sp = makeSprite(x, y, z, sc, 0.20 + Math.random() * 0.22, bokehOrbTex, col, true)
     sp.renderOrder = 3
-    bokehOrbs.push({ sp, baseX: x, baseY: y, phase: Math.random() * 6.28, speed: 0.35 + Math.random() * 0.45 })
+    bokehOrbs.push({ sp, baseX: x, baseY: y, phase: Math.random() * 6.28, speed: 0.35 + Math.random() * 0.4 })
   }
 
-  // Cute floating "喵~" hand-drawn bubble right above the smiling kittens
-  const meowTex = createMeowTexture()
+  // Cute "喵~" bubble above the kittens
   const meowMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(0.95, 0.60),
     new THREE.MeshBasicMaterial({
-      map: meowTex,
+      map: createMeowTexture(),
       transparent: true,
       opacity: 0,
       depthWrite: false
     })
   )
-  meowMesh.position.set(-1.14, -0.58, 1.28)
+  meowMesh.position.set(-1.14, -0.56, 1.28)
   meowMesh.rotation.set(0, 0.14, -0.06)
   meowMesh.renderOrder = 16
   scene.add(meowMesh)
 
-  // ---------- 3D Atmospheric Particle Systems ----------
-  // 1. Multi-depth 3D Snowfall
-  const snowCount = isMobile ? 360 : 580
+  // 3D Snowfall
+  const snowCount = isMobile ? 340 : 520
   const snowPos = new Float32Array(snowCount * 3)
   const snowMeta = new Float32Array(snowCount * 3)
   for (let i = 0; i < snowCount; i++) {
     snowPos[i * 3] = (Math.random() - 0.5) * 22
     snowPos[i * 3 + 1] = Math.random() * 13 - 3.8
-    snowPos[i * 3 + 2] = Math.random() * 14 - 6.5
+    snowPos[i * 3 + 2] = Math.random() * 13 - 6.2
     snowMeta[i * 3] = 0.38 + Math.random() * 0.62
     snowMeta[i * 3 + 1] = Math.random() * Math.PI * 2
-    snowMeta[i * 3 + 2] = 0.28 + Math.random() * 0.48
+    snowMeta[i * 3 + 2] = 0.26 + Math.random() * 0.44
   }
   const snowGeo = new THREE.BufferGeometry()
   snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3))
@@ -703,38 +665,35 @@ async function initScene() {
     snowGeo,
     new THREE.PointsMaterial({
       map: snowDotTex,
-      size: isMobile ? 0.21 : 0.17,
+      size: isMobile ? 0.22 : 0.18,
       transparent: true,
       opacity: 0.86,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      color: 0xeaf4ff
+      color: 0xeef6ff
     })
   )
   snowPoints.renderOrder = 16
   scene.add(snowPoints)
 
-  // 2. Swirling Golden & Ice-Blue Tree Starlight Dust
-  const orbitCount = isMobile ? 120 : 190
+  // Swirling tree starlight dust
+  const orbitCount = isMobile ? 110 : 170
   const orbitPos = new Float32Array(orbitCount * 3)
   const orbitColors = new Float32Array(orbitCount * 3)
   const orbitData = []
-  const cGold = new THREE.Color(0xffe296)
-  const cIce = new THREE.Color(0xa6dcff)
-  const cPlum = new THREE.Color(0xff7d8a)
-
+  const cGold = new THREE.Color(0xffe69c)
+  const cIce = new THREE.Color(0x88dcff)
+  const cPink = new THREE.Color(0xff92c2)
   for (let i = 0; i < orbitCount; i++) {
     const t = i / orbitCount
-    const turns = 4.4
-    const ang = t * Math.PI * 2 * turns + (Math.random() - 0.5) * 0.48
+    const ang = t * Math.PI * 2 * 4.4 + (Math.random() - 0.5) * 0.45
     const y = -2.2 + t * 6.3 + (Math.random() - 0.5) * 0.25
     const r = 2.68 * (1 - t * 0.84) + 0.28 + (Math.random() - 0.5) * 0.22
-    orbitData.push({ ang, y, r, speed: 0.22 + Math.random() * 0.18, phase: Math.random() * 6.28 })
-    orbitPos[i * 3] = 2.25 + Math.cos(ang) * r
+    orbitData.push({ ang, y, r, speed: 0.22 + Math.random() * 0.16, phase: Math.random() * 6.28 })
+    orbitPos[i * 3] = 2.18 + Math.cos(ang) * r
     orbitPos[i * 3 + 1] = y
     orbitPos[i * 3 + 2] = -0.82 + Math.sin(ang) * r * 0.58
-
-    const col = i % 7 === 0 ? cPlum : i % 5 === 0 ? cIce : cGold
+    const col = i % 6 === 0 ? cPink : i % 4 === 0 ? cIce : cGold
     orbitColors[i * 3] = col.r
     orbitColors[i * 3 + 1] = col.g
     orbitColors[i * 3 + 2] = col.b
@@ -745,11 +704,11 @@ async function initScene() {
   const orbitPoints = new THREE.Points(
     orbitGeo,
     new THREE.PointsMaterial({
-      map: warmGlowTex,
-      size: isMobile ? 0.30 : 0.26,
+      map: bokehOrbTex,
+      size: isMobile ? 0.26 : 0.22,
       vertexColors: true,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.90,
       depthWrite: false,
       blending: THREE.AdditiveBlending
     })
@@ -757,8 +716,8 @@ async function initScene() {
   orbitPoints.renderOrder = 14
   scene.add(orbitPoints)
 
-  // 3. Dynamic Swirling Steam Wisps above the Tangyuan Bowl
-  const steamCount = 28
+  // Dynamic rising tangyuan steam wisps
+  const steamCount = 26
   const steamPos = new Float32Array(steamCount * 3)
   const steamPhase = new Float32Array(steamCount)
   for (let i = 0; i < steamCount; i++) steamPhase[i] = Math.random()
@@ -768,7 +727,7 @@ async function initScene() {
     map: snowDotTex,
     size: 0.36,
     transparent: true,
-    opacity: 0.30,
+    opacity: 0.32,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     color: 0xfff5e4
@@ -777,7 +736,7 @@ async function initScene() {
   steamPoints.renderOrder = 15
   scene.add(steamPoints)
 
-  // ---------- Interactive Kitten & Tangyuan Pop Reactions (Hearts + Sparkles + Bounce!) ----------
+  // Interactive heart & sparkle bursts (kittens + tangyuan)
   const heartTex = makeHeartTexture(96)
   const popParticles = []
   let catBounce = 0
@@ -804,7 +763,7 @@ async function initScene() {
       )
       const s = useHeart ? 0.30 + Math.random() * 0.14 : 0.28 + Math.random() * 0.16
       sp.scale.set(s, s, 1)
-      sp.renderOrder = 18
+      sp.renderOrder = 26
       scene.add(sp)
       popParticles.push({
         sp,
@@ -820,61 +779,76 @@ async function initScene() {
   const raycaster = new THREE.Raycaster()
   const ndc = new THREE.Vector2()
 
-  function handleSceneTap(clientX, clientY) {
+  function screenToNdc(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect()
     ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1
+  }
+
+  function handleWindowWipe(clientX, clientY, isStart) {
+    if (!frostedWindow.mesh.visible) return
+    screenToNdc(clientX, clientY)
+    raycaster.setFromCamera(ndc, camera)
+    const hits = raycaster.intersectObject(frostedWindow.mesh)
+    if (hits.length > 0 && hits[0].uv) {
+      frostedWindow.wipeAtUv(hits[0].uv.x, hits[0].uv.y, isStart)
+    }
+  }
+
+  function handleSceneTap(clientX, clientY) {
+    screenToNdc(clientX, clientY)
     raycaster.setFromCamera(ndc, camera)
 
     if (meshes.hero_cats) {
       const hits = raycaster.intersectObject(meshes.hero_cats)
       if (hits.length > 0) {
-        const hit = hits[0]
-        const uv = hit.uv
-        // Right lower corner of hero_cats texture is the steaming tangyuan bowl!
+        const uv = hits[0].uv
         if (uv && uv.x > 0.62 && uv.y < 0.52) {
           steamBoost = 1.0
           playWarmSparkle()
           spawnPopBurst(new THREE.Vector3(-0.98, -1.85, 1.3), 'tangyuan')
-          showToast('热腾腾的冬至汤圆，祝你岁岁团圆暖心 ✦', 2400)
+          showToast('热腾腾的冬至汤圆，祝你温暖常伴 ✦', 2400)
         } else {
           catBounce = 1.0
           playMeow((Math.random() - 0.5) * 140)
-          spawnPopBurst(new THREE.Vector3(-1.85, -1.15, 1.32), 'cat')
-          // Also give the "喵~" bubble a joyful wiggle!
+          spawnPopBurst(new THREE.Vector3(-1.82, -1.12, 1.32), 'cat')
           gsap.fromTo(meowMesh.scale, { x: 1.28, y: 1.28 }, { x: 1.0, y: 1.0, duration: 0.55, ease: 'elastic.out(1, 0.45)' })
         }
-        return
-      }
-    }
-
-    // Tapping the high sky blessing replays its crystal glass reflection sheen!
-    if (meshes.text_finale && meshes.text_finale.visible) {
-      const fHits = raycaster.intersectObject(meshes.text_finale)
-      if (fHits.length > 0) {
-        playGlassChime(false)
-        tour.triggerFinaleSweepReplay()
       }
     }
   }
 
-  // ---------- Camera Tour & UI Hooks ----------
-  const stagePill = $('#stage-pill')
-  const stageLabel = $('#stage-label')
+  // ---------- Camera Tour & UI ----------
   const hudBottom = $('#hud-bottom')
   const dragHint = $('#drag-hint')
+  const btnMode = $('#btn-mode')
+  const modeText = $('#mode-text')
   let dragHintTimer = null
 
+  function syncToolUi(tool) {
+    if (tool === 'wipe') {
+      wrap.classList.remove('orbit-mode')
+      btnMode?.classList.add('pill-active')
+      if (modeText) modeText.textContent = '擦玻璃中'
+    } else {
+      wrap.classList.add('orbit-mode')
+      btnMode?.classList.remove('pill-active')
+      if (modeText) modeText.textContent = '3D 观景中'
+    }
+  }
+
   const tour = createCameraTour(camera, renderer.domElement, {
-    onStageChange(_num, title) {
-      if (stageLabel) stageLabel.textContent = title
-      stagePill?.classList.add('visible')
-      dragHint?.classList.remove('visible')
+    onViewportUpdate(aspect, portraitFactor) {
+      frostedWindow.syncViewport(camera, aspect, portraitFactor)
+    },
+    onWindowMode(wm) {
+      frostedWindow.setMode(wm)
     },
     onTourComplete() {
-      if (stageLabel) stageLabel.textContent = '轻触小猫或拖拽漫游'
+      hudBottom?.classList.add('visible')
+      syncToolUi(tour.getInteractTool())
       if (dragHint) {
-        dragHint.textContent = '轻拖屏幕 3D 环顾 · 轻点小猫与汤圆有惊喜 ✦'
+        dragHint.textContent = '手指可在雾玻璃上擦一擦 · 轻点小猫有惊喜 ✦'
         dragHint.classList.add('visible')
       }
       clearTimeout(dragHintTimer)
@@ -884,91 +858,73 @@ async function initScene() {
       if (kind === 'whoosh') playWhoosh(true)
       else if (kind === 'whooshDown') playWhoosh(false)
       else if (kind === 'chime') playGlassChime(false)
-      else if (kind === 'grandChime') playGlassChime(true)
       else if (kind === 'meow') playMeow(0)
     },
+    onWipe: handleWindowWipe,
+    onWipeEnd: () => frostedWindow.endWipe(),
     onTap: handleSceneTap,
     onVisualState(st) {
-      if (meshes.text_opening) {
-        const u = meshes.text_opening.material.uniforms
-        u.uOpacity.value = st.openAlpha
-        u.uReveal.value = st.openReveal
-        u.uSweep.value = st.openSweep
-        meshes.text_opening.visible = st.openAlpha > 0.008 && st.openReveal > 0.008
-      }
-      if (meshes.text_mid) {
-        const u = meshes.text_mid.material.uniforms
-        u.uOpacity.value = st.midAlpha
-        u.uReveal.value = st.midReveal
-        u.uSweep.value = st.midSweep
-        meshes.text_mid.visible = st.midAlpha > 0.008 && st.midReveal > 0.008
-      }
-      if (meshes.text_finale) {
-        const u = meshes.text_finale.material.uniforms
-        u.uOpacity.value = st.finaleAlpha
-        u.uReveal.value = st.finaleReveal
-        u.uSweep.value = st.finaleSweep
-        meshes.text_finale.visible = st.finaleAlpha > 0.008 && st.finaleReveal > 0.008
-      }
+      frostedWindow.material.uniforms.uOpacity.value = st.windowOpacity
+      frostedWindow.material.uniforms.uSheen.value = st.windowSheen
+      frostedWindow.mesh.visible = st.windowOpacity > 0.008
+
       meowMesh.material.opacity = st.meowAlpha
       meowMesh.visible = st.meowAlpha > 0.01
-      if (catBounce <= 0.01) {
-        meowMesh.scale.setScalar(st.meowScale)
-      }
+      if (catBounce <= 0.01) meowMesh.scale.setScalar(st.meowScale)
     }
   })
 
   tour.updateViewport(width, height)
   tour.setIdleOpening()
+  syncToolUi('wipe')
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth
     const h = window.innerHeight
     tour.updateViewport(w, h)
     renderer.setSize(w, h)
-    composer.setSize(w, h)
-    bloomPass.resolution.set(w, h)
   })
 
-  // Opening Gate
+  // Opening Gate (clicking anywhere passes smoothly THROUGH Foggy Window 1!)
   const gate = $('#gate')
-  const gateCard = $('#gate-card')
   function openExperience() {
     if (gate?.classList.contains('hidden')) return
     gate?.classList.add('hidden')
-    hudBottom?.classList.add('visible')
     playBgm()
     tour.startTour()
   }
-  gateCard?.addEventListener('click', openExperience)
-  gateCard?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      openExperience()
-    }
-  })
-  gate?.addEventListener('click', (e) => {
-    if (e.target === gate) openExperience()
+  gate?.addEventListener('click', openExperience)
+
+  // Toggle Wipe Fog vs 3D Orbit
+  btnMode?.addEventListener('click', () => {
+    const next = tour.getInteractTool() === 'wipe' ? 'orbit' : 'wipe'
+    tour.setInteractTool(next)
+    syncToolUi(next)
+    showToast(next === 'wipe' ? '已切换：用手指直接在起雾玻璃上擦一擦' : '已切换：自由拖拽与双指缩放 3D 雪夜', 2200)
   })
 
+  // Replay full 14s frosted-window pass-through tour (restores fresh fog on Finale Window 2!)
   $('#btn-replay')?.addEventListener('click', () => {
+    hudBottom?.classList.remove('visible')
+    dragHint?.classList.remove('visible')
+    frostedWindow.resetFinaleFog(currentBlessing)
     if (audioWanted && bgm && bgm.paused) playBgm()
     tour.startTour()
   })
 
   // Custom Blessing Modal
   const modal = $('#modal')
+  const inpOpen = $('#inp-open')
   const inpMain = $('#inp-main')
   const inpSub = $('#inp-sub')
   const inpFrom = $('#inp-from')
-  const inpOpen = $('#inp-open')
 
   function openModal() {
     if (!modal) return
+    inpOpen.value = currentBlessing.open
     inpMain.value = currentBlessing.main
     inpSub.value = currentBlessing.sub
     inpFrom.value = currentBlessing.from
-    inpOpen.value = currentBlessing.open
     modal.classList.add('open')
     modal.setAttribute('aria-hidden', 'false')
   }
@@ -980,22 +936,17 @@ async function initScene() {
 
   function applyCustomBlessing() {
     currentBlessing = {
-      main: inpMain.value.trim() || '冬至安康',
-      sub: inpSub.value.trim() || '长夜有灯，岁寒有你',
-      from: inpFrom.value.trim(),
       open: inpOpen.value.trim() || '冬至快乐',
-      openSub: currentBlessing.openSub,
-      mid: currentBlessing.mid
+      main: inpMain.value.trim() || '岁寒有你',
+      sub: inpSub.value.trim(),
+      from: inpFrom.value.trim()
     }
-    textPair.update(currentBlessing)
-    syncGateCopy(currentBlessing)
+    frostedWindow.updateBlessing(currentBlessing)
+    document.title = `${currentBlessing.open} · 起雾玻璃窗里的冬夜`
     gate?.classList.add('hidden')
     hudBottom?.classList.add('visible')
-    tour.jumpToFinaleInstant()
-    tour.triggerFinaleSweepReplay()
-    playGlassChime(true)
-    if (stageLabel) stageLabel.textContent = '专属冬至祝福'
-    stagePill?.classList.add('visible')
+    tour.jumpToShot('4')
+    playGlassChime(false)
     return buildShareUrl(currentBlessing)
   }
 
@@ -1023,7 +974,7 @@ async function initScene() {
   $('#btn-apply-preview')?.addEventListener('click', () => {
     applyCustomBlessing()
     closeModal()
-    showToast('已更新高空玻璃祝福文字')
+    showToast('已重新在雾玻璃上划好你的字 ✦')
   })
   $('#custom-form')?.addEventListener('submit', async (e) => {
     e.preventDefault()
@@ -1032,31 +983,23 @@ async function initScene() {
     try {
       await copyText(shareUrl)
       closeModal()
-      showToast('专属祝福链接已复制，快发给 TA 吧 ✦', 3200)
+      showToast('专属雾窗链接已复制，发给 TA 吧 ✦', 3200)
     } catch {
       closeModal()
-      showToast('祝福已更新，可直接复制浏览器地址栏分享', 3200)
+      showToast('雾窗字已更新，可直接复制浏览器地址分享', 3200)
     }
   })
 
-  // Debug shot helper for visual QA (?shot=2 or ?shot=4)
+  // Visual QA shot shortcut (?shot=1|2|3|4)
   const debugShot = new URLSearchParams(window.location.search).get('shot')
-  if (debugShot === '4') {
+  if (debugShot && ['1', '2', '3', '4'].includes(debugShot)) {
     gate?.classList.add('hidden')
-    hudBottom?.classList.add('visible')
-    tour.jumpToFinaleInstant()
-    if (stageLabel) stageLabel.textContent = '冬至安康 · 雪夜彩蛋'
-    stagePill?.classList.add('visible')
-  } else if (debugShot === '2') {
-    gate?.classList.add('hidden')
-    hudBottom?.classList.add('visible')
-    tour.jumpToAct2Instant?.()
-    if (stageLabel) stageLabel.textContent = '梅雪流光 · 星带萦绕'
-    stagePill?.classList.add('visible')
+    if (debugShot === '4') hudBottom?.classList.add('visible')
+    tour.jumpToShot(debugShot)
   }
-  window.__sceneDebug = { tour, meshes, camera, spawnPopBurst }
+  window.__sceneDebug = { tour, frostedWindow, meshes, camera }
 
-  // ---------- Main Render Loop ----------
+  // ---------- Main 60-FPS Render Loop ----------
   const clock = new THREE.Clock()
 
   function animate() {
@@ -1066,22 +1009,20 @@ async function initScene() {
 
     tour.applyState(t)
 
-    // Update frosted-glass calligraphy shader time & tree light ribbon flow
-    for (const gm of glassMats) gm.uniforms.uTime.value = t
+    frostedWindow.material.uniforms.uTime.value = t
     treeRibbon.material.uniforms.uTime.value = t
 
-    // Warm breathing on streetlamp light cones & star halos
     const pulse = 0.93 + Math.sin(t * 2.3) * 0.07
-    if (meshes.light_cone) meshes.light_cone.material.opacity = 0.66 * pulse
-    if (meshes.light_cone_far) meshes.light_cone_far.material.opacity = 0.44 * (0.94 + Math.cos(t * 1.9) * 0.06)
+    if (meshes.light_cone) meshes.light_cone.material.opacity = 0.68 * pulse
+    if (meshes.light_cone_far) meshes.light_cone_far.material.opacity = 0.46 * (0.94 + Math.cos(t * 1.9) * 0.06)
 
     lanternGlowMain.scale.setScalar(lanternGlowMain.userData.baseScale * (0.96 + Math.sin(t * 2.4) * 0.05))
     lanternGlowFar.scale.setScalar(lanternGlowFar.userData.baseScale * (0.96 + Math.cos(t * 2.0) * 0.05))
     treeStarGlow.scale.setScalar(treeStarGlow.userData.baseScale * (0.92 + Math.sin(t * 2.8) * 0.1))
+    treeStarTop.scale.setScalar(treeStarTop.userData.baseScale * (0.96 + Math.sin(t * 3.1) * 0.06))
     treeStarFlare.material.rotation = Math.sin(t * 0.9) * 0.22
-    treeStarFlare.scale.setScalar(treeStarFlare.userData.baseScale * (0.88 + Math.sin(t * 3.4) * 0.14))
 
-    // Living kittens: gentle cozy breathing, tiny cheerful sway, plus joyful tap bounce!
+    // Living kittens breathing & bounce
     if (meshes.hero_cats) {
       catBounce = Math.max(0, catBounce - dt * 2.4)
       const hop = Math.sin(catBounce * Math.PI) * 0.22
@@ -1092,21 +1033,18 @@ async function initScene() {
       meshes.hero_cats.rotation.z = Math.sin(t * 1.35) * 0.014
     }
 
-    // Gentle bob on cute "喵~" bubble
     if (meowMesh.visible) {
-      meowMesh.position.y = -0.58 + Math.sin(t * 2.8) * 0.06
+      meowMesh.position.y = -0.56 + Math.sin(t * 2.8) * 0.06
       meowMesh.rotation.z = -0.06 + Math.sin(t * 1.9) * 0.045
     }
 
-    // Dynamic twinkling fairy lights on the plum-pine tree
     for (let i = 0; i < fairyLights.length; i++) {
       const fl = fairyLights[i]
-      const tw = 0.52 + 0.48 * Math.sin(t * fl.speed + fl.phase)
-      fl.sp.scale.setScalar(fl.baseScale * (0.72 + tw * 0.48))
-      fl.sp.material.opacity = 0.42 + tw * 0.55
+      const tw = 0.50 + 0.50 * Math.sin(t * fl.speed + fl.phase)
+      fl.sp.scale.setScalar(fl.baseScale * (0.76 + tw * 0.44))
+      fl.sp.material.opacity = 0.46 + tw * 0.52
     }
 
-    // Gentle spinning 3D crystalline hero snowflakes
     for (let i = 0; i < heroFlakes.length; i++) {
       const f = heroFlakes[i]
       f.mesh.rotation.z += f.rotSpeed * dt
@@ -1115,14 +1053,12 @@ async function initScene() {
       if (f.mesh.position.y < -3.4) f.mesh.position.y = 5.4
     }
 
-    // Soft floating bokeh orbs
     for (let i = 0; i < bokehOrbs.length; i++) {
       const b = bokehOrbs[i]
-      b.sp.position.y = b.baseY + Math.sin(t * b.speed + b.phase) * 0.32
-      b.sp.position.x = b.baseX + Math.cos(t * b.speed * 0.7 + b.phase) * 0.22
+      b.sp.position.y = b.baseY + Math.sin(t * b.speed + b.phase) * 0.30
+      b.sp.position.x = b.baseX + Math.cos(t * b.speed * 0.7 + b.phase) * 0.20
     }
 
-    // 3D Snowfall
     const sPos = snowGeo.attributes.position.array
     for (let i = 0; i < snowCount; i++) {
       const idx = i * 3
@@ -1135,20 +1071,18 @@ async function initScene() {
     }
     snowGeo.attributes.position.needsUpdate = true
 
-    // Swirling tree starlight dust
     const oPos = orbitGeo.attributes.position.array
     for (let i = 0; i < orbitCount; i++) {
       const d = orbitData[i]
       const a = d.ang + t * d.speed
-      oPos[i * 3] = 2.25 + Math.cos(a) * d.r
-      oPos[i * 3 + 1] = d.y + Math.sin(t * 1.6 + d.phase) * 0.09
+      oPos[i * 3] = 2.18 + Math.cos(a) * d.r
+      oPos[i * 3 + 1] = d.y + Math.sin(t * 1.6 + d.phase) * 0.08
       oPos[i * 3 + 2] = -0.82 + Math.sin(a) * d.r * 0.58
     }
     orbitGeo.attributes.position.needsUpdate = true
 
-    // Dynamic rising steam wisps above tangyuan bowl
     steamBoost = Math.max(0, steamBoost - dt * 0.55)
-    steamMat.opacity = 0.30 + steamBoost * 0.28
+    steamMat.opacity = 0.32 + steamBoost * 0.28
     const stPos = steamGeo.attributes.position.array
     for (let i = 0; i < steamCount; i++) {
       steamPhase[i] = (steamPhase[i] + dt * (0.30 + steamBoost * 0.18)) % 1.0
@@ -1159,7 +1093,6 @@ async function initScene() {
     }
     steamGeo.attributes.position.needsUpdate = true
 
-    // Interactive heart & star burst particles
     for (let i = popParticles.length - 1; i >= 0; i--) {
       const p = popParticles[i]
       p.life += dt
@@ -1177,7 +1110,7 @@ async function initScene() {
       p.sp.scale.set(sc, sc, 1)
     }
 
-    composer.render()
+    renderer.render(scene, camera)
   }
 
   window.__bootOk = true
