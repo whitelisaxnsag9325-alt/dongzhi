@@ -1,6 +1,7 @@
 """
-Synthesize a warm, cozy, seamlessly looping winter-night music-box & soft felt-piano BGM,
-and encode it into a lightweight MP3 (public/assets/bgm_winter.mp3) via imageio-ffmpeg.
+Synthesize a sparkling, rhythmically lively yet cozy winter-night music-box,
+plucked pizzicato & sleigh-bell BGM (104 BPM, seamlessly looping) that pairs
+vividly with the 14.5s Mental Canvas 4-act kinetic camera tour.
 """
 import math
 import subprocess
@@ -14,21 +15,21 @@ OUT_MP3 = Path(__file__).resolve().parent.parent / "public" / "assets" / "bgm_wi
 OUT_MP3.parent.mkdir(parents=True, exist_ok=True)
 
 SR = 44100
-BPM = 76.0
+BPM = 104.0
 BEAT = 60.0 / BPM
 BAR = BEAT * 4.0
 NUM_BARS = 16
 TOTAL_DUR = NUM_BARS * BAR
 N = int(round(TOTAL_DUR * SR))
 
-# MIDI note -> frequency
+
 def m2f(midi: float) -> float:
     return 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
 
 
-def add_felt_piano(buf_l, buf_r, start_s, midi, dur_s, vel=0.28, pan=0.0):
+def add_bell_piano(buf_l, buf_r, start_s, midi, dur_s, vel=0.26, pan=0.0):
     i0 = int(start_s * SR)
-    n_len = int((dur_s + 1.4) * SR)
+    n_len = int((dur_s + 1.1) * SR)
     if i0 >= len(buf_l):
         return
     n_len = min(n_len, len(buf_l) - i0)
@@ -36,26 +37,23 @@ def add_felt_piano(buf_l, buf_r, start_s, midi, dur_s, vel=0.28, pan=0.0):
         return
     t = np.arange(n_len, dtype=np.float64) / SR
     f = m2f(midi)
-    # Warm felt piano: strong fundamental, gentle 2nd & 3rd, very soft higher partials
     sig = (
         1.00 * np.sin(2 * math.pi * f * t)
-        + 0.32 * np.sin(2 * math.pi * f * 2.001 * t) * np.exp(-t * 1.9)
-        + 0.11 * np.sin(2 * math.pi * f * 3.003 * t) * np.exp(-t * 3.6)
-        + 0.04 * np.sin(2 * math.pi * f * 4.006 * t) * np.exp(-t * 5.8)
+        + 0.36 * np.sin(2 * math.pi * f * 2.001 * t) * np.exp(-t * 2.6)
+        + 0.14 * np.sin(2 * math.pi * f * 3.004 * t) * np.exp(-t * 4.8)
+        + 0.06 * np.sin(2 * math.pi * f * 5.010 * t) * np.exp(-t * 8.2)
     )
-    attack = 1.0 - np.exp(-t / 0.014)
-    decay = np.exp(-t / (dur_s * 0.95 + 0.55))
-    env = attack * decay * vel
+    env = (1.0 - np.exp(-t / 0.008)) * np.exp(-t / (dur_s * 0.85 + 0.38)) * vel
     out = sig * env
-    l_gain = math.cos((pan + 1.0) * math.pi / 4.0)
-    r_gain = math.sin((pan + 1.0) * math.pi / 4.0)
-    buf_l[i0 : i0 + n_len] += out * l_gain
-    buf_r[i0 : i0 + n_len] += out * r_gain
+    l_g = math.cos((pan + 1.0) * math.pi / 4.0)
+    r_g = math.sin((pan + 1.0) * math.pi / 4.0)
+    buf_l[i0 : i0 + n_len] += out * l_g
+    buf_r[i0 : i0 + n_len] += out * r_g
 
 
-def add_music_box(buf_l, buf_r, start_s, midi, vel=0.14, pan=0.0):
+def add_celesta(buf_l, buf_r, start_s, midi, vel=0.17, pan=0.0):
     i0 = int(start_s * SR)
-    n_len = int(2.6 * SR)
+    n_len = int(2.0 * SR)
     if i0 >= len(buf_l):
         return
     n_len = min(n_len, len(buf_l) - i0)
@@ -63,138 +61,184 @@ def add_music_box(buf_l, buf_r, start_s, midi, vel=0.14, pan=0.0):
         return
     t = np.arange(n_len, dtype=np.float64) / SR
     f = m2f(midi)
-    # Crystalline celesta / music-box tone
     sig = (
         1.00 * np.sin(2 * math.pi * f * t)
-        + 0.24 * np.sin(2 * math.pi * f * 2.756 * t) * np.exp(-t * 4.2)
-        + 0.08 * np.sin(2 * math.pi * f * 5.404 * t) * np.exp(-t * 8.5)
+        + 0.28 * np.sin(2 * math.pi * f * 2.756 * t) * np.exp(-t * 5.0)
+        + 0.10 * np.sin(2 * math.pi * f * 5.404 * t) * np.exp(-t * 10.5)
     )
-    env = (1.0 - np.exp(-t / 0.0035)) * np.exp(-t / 1.15) * vel
+    env = (1.0 - np.exp(-t / 0.0025)) * np.exp(-t / 0.78) * vel
     out = sig * env
-    l_gain = math.cos((pan + 1.0) * math.pi / 4.0)
-    r_gain = math.sin((pan + 1.0) * math.pi / 4.0)
-    buf_l[i0 : i0 + n_len] += out * l_gain
-    buf_r[i0 : i0 + n_len] += out * r_gain
+    l_g = math.cos((pan + 1.0) * math.pi / 4.0)
+    r_g = math.sin((pan + 1.0) * math.pi / 4.0)
+    buf_l[i0 : i0 + n_len] += out * l_g
+    buf_r[i0 : i0 + n_len] += out * r_g
 
 
-def add_warm_pad(buf_l, buf_r, start_s, notes, dur_s, vel=0.045):
+def add_pizzicato_bass(buf_l, buf_r, start_s, midi, vel=0.22):
     i0 = int(start_s * SR)
-    n_len = int((dur_s + 0.9) * SR)
+    n_len = int(0.42 * SR)
     if i0 >= len(buf_l):
         return
     n_len = min(n_len, len(buf_l) - i0)
     if n_len <= 0:
         return
     t = np.arange(n_len, dtype=np.float64) / SR
-    fade_in = np.clip(t / 0.85, 0.0, 1.0)
-    fade_out = np.clip((dur_s + 0.7 - t) / 0.95, 0.0, 1.0)
-    env = np.sin(fade_in * math.pi / 2) * np.sin(fade_out * math.pi / 2) * vel
-    sig_l = np.zeros(n_len, dtype=np.float64)
-    sig_r = np.zeros(n_len, dtype=np.float64)
+    f = m2f(midi)
+    sig = 1.0 * np.sin(2 * math.pi * f * t) + 0.45 * np.sin(2 * math.pi * f * 2.0 * t) * np.exp(-t * 9.0)
+    env = (1.0 - np.exp(-t / 0.006)) * np.exp(-t / 0.14) * vel
+    buf_l[i0 : i0 + n_len] += sig * env * 0.72
+    buf_r[i0 : i0 + n_len] += sig * env * 0.72
+
+
+def add_sleigh_shimmer(buf_l, buf_r, start_s, vel=0.055, pan=0.0):
+    """Crisp light winter shaker / sleigh-bell rhythmic accent."""
+    i0 = int(start_s * SR)
+    n_len = int(0.14 * SR)
+    if i0 >= len(buf_l):
+        return
+    n_len = min(n_len, len(buf_l) - i0)
+    if n_len <= 0:
+        return
+    t = np.arange(n_len, dtype=np.float64) / SR
+    # Sum of high inharmonic metallic bell partials
+    sig = (
+        np.sin(2 * math.pi * 5420 * t)
+        + 0.8 * np.sin(2 * math.pi * 6890 * t)
+        + 0.7 * np.sin(2 * math.pi * 8310 * t)
+        + 0.5 * np.sin(2 * math.pi * 9740 * t)
+    ) * 0.25
+    env = (1.0 - np.exp(-t / 0.004)) * np.exp(-t / 0.036) * vel
+    l_g = math.cos((pan + 1.0) * math.pi / 4.0)
+    r_g = math.sin((pan + 1.0) * math.pi / 4.0)
+    buf_l[i0 : i0 + n_len] += sig * env * l_g
+    buf_r[i0 : i0 + n_len] += sig * env * r_g
+
+
+def add_soft_kick(buf_l, buf_r, start_s, vel=0.16):
+    """Gentle warm heartbeat pulse to give the kinetic camera cuts crisp groove."""
+    i0 = int(start_s * SR)
+    n_len = int(0.18 * SR)
+    if i0 >= len(buf_l):
+        return
+    n_len = min(n_len, len(buf_l) - i0)
+    if n_len <= 0:
+        return
+    t = np.arange(n_len, dtype=np.float64) / SR
+    phase = 2 * math.pi * (52.0 * t + 70.0 * (1.0 - np.exp(-t * 28.0)) / 28.0)
+    sig = np.sin(phase) * np.exp(-t / 0.055) * vel
+    buf_l[i0 : i0 + n_len] += sig
+    buf_r[i0 : i0 + n_len] += sig
+
+
+def add_warm_pad(buf_l, buf_r, start_s, notes, dur_s, vel=0.036):
+    i0 = int(start_s * SR)
+    n_len = int((dur_s + 0.6) * SR)
+    if i0 >= len(buf_l):
+        return
+    n_len = min(n_len, len(buf_l) - i0)
+    if n_len <= 0:
+        return
+    t = np.arange(n_len, dtype=np.float64) / SR
+    fi = np.clip(t / 0.55, 0.0, 1.0)
+    fo = np.clip((dur_s + 0.5 - t) / 0.65, 0.0, 1.0)
+    env = np.sin(fi * math.pi / 2) * np.sin(fo * math.pi / 2) * vel
+    sl = np.zeros(n_len, dtype=np.float64)
+    sr = np.zeros(n_len, dtype=np.float64)
     for idx, m in enumerate(notes):
         f = m2f(m)
         det = 0.0018 * (idx - 1)
-        sig_l += np.sin(2 * math.pi * f * (1.0 - det) * t) + 0.16 * np.sin(2 * math.pi * f * 2.0 * t)
-        sig_r += np.sin(2 * math.pi * f * (1.0 + det) * t) + 0.16 * np.sin(2 * math.pi * f * 2.0 * t)
-    buf_l[i0 : i0 + n_len] += sig_l * env
-    buf_r[i0 : i0 + n_len] += sig_r * env
+        sl += np.sin(2 * math.pi * f * (1.0 - det) * t) + 0.14 * np.sin(2 * math.pi * f * 2.0 * t)
+        sr += np.sin(2 * math.pi * f * (1.0 + det) * t) + 0.14 * np.sin(2 * math.pi * f * 2.0 * t)
+    buf_l[i0 : i0 + n_len] += sl * env
+    buf_r[i0 : i0 + n_len] += sr * env
 
 
-def simple_reverb(x_l, x_r):
-    # Lush stereo feedback delay network approximation (lightweight & musical)
+def stereo_reverb(x_l, x_r):
     out_l = x_l.copy()
     out_r = x_r.copy()
     taps = [
-        (int(0.037 * SR), 0.24, 0.16),
-        (int(0.071 * SR), 0.18, 0.22),
-        (int(0.113 * SR), 0.15, 0.13),
-        (int(0.179 * SR), 0.11, 0.14),
-        (int(0.251 * SR), 0.08, 0.09),
-        (int(0.347 * SR), 0.06, 0.05),
+        (int(0.031 * SR), 0.22, 0.15),
+        (int(0.067 * SR), 0.16, 0.20),
+        (int(0.119 * SR), 0.13, 0.11),
+        (int(0.181 * SR), 0.09, 0.12),
+        (int(0.263 * SR), 0.06, 0.07),
     ]
     for d, gl, gr in taps:
         out_l[d:] += x_l[:-d] * gl + x_r[:-d] * (gr * 0.45)
         out_r[d:] += x_r[:-d] * gr + x_l[:-d] * (gl * 0.45)
-    # Gentle low-pass smoothing on reverb tail
     return out_l, out_r
 
 
 def build_bgm():
-    # Extra 2.5s tail that we fold back to the start for a 100% seamless loop
-    tail_n = int(2.6 * SR)
+    tail_n = int(2.2 * SR)
     buf_l = np.zeros(N + tail_n, dtype=np.float64)
     buf_r = np.zeros(N + tail_n, dtype=np.float64)
 
-    # Cozy Winter Solstice progression in F Major / D Minor pentatonic warmth
-    # 8-bar phrase repeated twice with richer sparkling music-box counter-melody on bars 8-15
+    # Bright, heartwarming G-Major / E-Minor festive winter chord progression
     chords = [
-        # (bass, arpeggio_notes, pad_notes)
-        (53, [60, 64, 69, 64, 60, 69, 64, 60], [53, 60, 64, 69]),  # Fmaj7
-        (50, [57, 60, 65, 60, 57, 65, 60, 57], [50, 57, 60, 65]),  # Dm7
-        (46, [53, 57, 62, 57, 53, 62, 57, 53], [46, 53, 57, 62]),  # Bbmaj7
-        (48, [55, 60, 64, 60, 55, 62, 60, 55], [48, 55, 60, 64]),  # C6 / C9
-        (52, [55, 60, 64, 67, 64, 60, 55, 60], [52, 59, 62, 67]),  # Em7/Am feel -> C/E
-        (50, [57, 62, 65, 69, 65, 62, 57, 62], [50, 57, 60, 65]),  # Dm9
-        (46, [53, 57, 60, 65, 60, 57, 53, 57], [46, 53, 57, 60]),  # Bbmaj9
-        (48, [55, 58, 62, 65, 62, 58, 55, 60], [48, 55, 60, 62]),  # C9sus4 -> resolve to F
+        (55, [62, 67, 71, 74, 71, 67, 74, 71], [55, 62, 67, 71]),  # Gmaj7
+        (52, [59, 64, 67, 71, 67, 64, 71, 67], [52, 59, 64, 67]),  # Em7
+        (48, [55, 60, 64, 67, 64, 60, 67, 64], [48, 55, 60, 64]),  # Cmaj7
+        (50, [57, 62, 66, 69, 66, 62, 69, 66], [50, 57, 62, 66]),  # D6/9
+        (59, [62, 66, 71, 74, 71, 66, 74, 71], [59, 62, 66, 71]),  # Bm7
+        (52, [59, 64, 67, 74, 67, 64, 71, 67], [52, 59, 64, 67]),  # Em9
+        (48, [55, 60, 64, 69, 64, 60, 67, 64], [48, 55, 60, 64]),  # Cmaj9
+        (50, [57, 60, 64, 67, 66, 62, 69, 66], [50, 57, 62, 66]),  # D9sus4 -> D7
     ]
 
-    # Tender lyrical melody (in beats relative to 8-bar phrase: (beat_offset, midi, dur_beats, vel))
-    melody_a = [
-        (0.0, 72, 1.5, 0.25), (1.5, 74, 0.5, 0.20), (2.0, 77, 1.5, 0.26), (3.5, 76, 0.5, 0.20),
-        (4.0, 72, 2.5, 0.24), (7.0, 69, 1.0, 0.21),
-        (8.0, 70, 1.5, 0.24), (9.5, 72, 0.5, 0.20), (10.0, 74, 1.5, 0.25), (11.5, 72, 0.5, 0.20),
-        (12.0, 67, 3.0, 0.23), (15.0, 69, 1.0, 0.19),
-        (16.0, 72, 1.0, 0.24), (17.0, 76, 1.0, 0.25), (18.0, 79, 1.5, 0.27), (19.5, 77, 0.5, 0.21),
-        (20.0, 74, 2.0, 0.24), (22.0, 72, 1.0, 0.21), (23.0, 69, 1.0, 0.20),
-        (24.0, 70, 1.5, 0.24), (25.5, 69, 0.5, 0.20), (26.0, 67, 1.5, 0.22), (27.5, 69, 0.5, 0.20),
-        (28.0, 72, 3.2, 0.24),
-    ]
-
-    # Delicate shimmering high music-box accents
-    sparkles = [
-        (0.0, 84), (2.0, 81), (4.5, 86), (6.5, 84),
-        (8.0, 82), (10.0, 81), (12.5, 79), (14.5, 84),
-        (16.0, 88), (18.0, 86), (20.5, 84), (22.5, 81),
-        (24.0, 82), (26.0, 84), (28.5, 81), (30.5, 79),
+    # Bouncy, memorable music-box & piano melody (in beats across 8 bars = 32 beats)
+    melody = [
+        (0.0, 74, 0.75, 0.25), (0.75, 76, 0.75, 0.22), (1.5, 79, 1.0, 0.27), (2.5, 78, 0.5, 0.21), (3.0, 74, 1.0, 0.24),
+        (4.0, 71, 1.0, 0.23), (5.0, 74, 0.75, 0.24), (5.75, 76, 0.75, 0.22), (6.5, 74, 1.5, 0.24),
+        (8.0, 72, 0.75, 0.24), (8.75, 74, 0.75, 0.22), (9.5, 76, 1.0, 0.26), (10.5, 79, 0.75, 0.27), (11.25, 76, 0.75, 0.22),
+        (12.0, 74, 1.5, 0.25), (13.5, 71, 0.5, 0.19), (14.0, 69, 1.5, 0.22),
+        (16.0, 74, 0.75, 0.25), (16.75, 78, 0.75, 0.24), (17.5, 81, 1.0, 0.28), (18.5, 79, 0.5, 0.23), (19.0, 78, 1.0, 0.25),
+        (20.0, 76, 0.75, 0.24), (20.75, 79, 0.75, 0.25), (21.5, 76, 1.0, 0.24), (22.5, 74, 1.5, 0.23),
+        (24.0, 72, 0.75, 0.24), (24.75, 76, 0.75, 0.24), (25.5, 79, 1.0, 0.27), (26.5, 76, 0.5, 0.21), (27.0, 74, 1.0, 0.24),
+        (28.0, 74, 0.75, 0.24), (28.75, 76, 0.75, 0.23), (29.5, 78, 1.0, 0.26), (30.5, 79, 1.5, 0.27),
     ]
 
     for rep in range(2):
         base_bar = rep * 8
         for bi, (bass, arp, pad) in enumerate(chords):
-            bar_t = (base_bar + bi) * BAR
-            add_warm_pad(buf_l, buf_r, bar_t, pad, BAR, vel=0.038 if rep == 0 else 0.048)
-            add_felt_piano(buf_l, buf_r, bar_t, bass, BAR * 0.95, vel=0.22, pan=-0.28)
+            bt = (base_bar + bi) * BAR
+            add_warm_pad(buf_l, buf_r, bt, pad, BAR, vel=0.032 if rep == 0 else 0.044)
+            # Bouncy bass pulse on beats 0, 1.5, 2.5
+            add_pizzicato_bass(buf_l, buf_r, bt + 0.0 * BEAT, bass, vel=0.22)
+            add_pizzicato_bass(buf_l, buf_r, bt + 1.5 * BEAT, bass + 7, vel=0.14)
+            add_pizzicato_bass(buf_l, buf_r, bt + 2.5 * BEAT, bass, vel=0.18)
+            add_pizzicato_bass(buf_l, buf_r, bt + 3.5 * BEAT, bass + 12, vel=0.11)
+
+            # Soft heartbeat kick & crisp winter sleigh-bell groove
+            add_soft_kick(buf_l, buf_r, bt + 0.0 * BEAT, vel=0.14 if rep == 0 else 0.17)
+            add_soft_kick(buf_l, buf_r, bt + 2.0 * BEAT, vel=0.11 if rep == 0 else 0.14)
+            for sb in [0.5, 1.0, 1.5, 2.5, 3.0, 3.5]:
+                accent = 1.25 if sb in (1.0, 3.0) else 0.65
+                pan = 0.28 if sb in (1.0, 2.5) else -0.28
+                add_sleigh_shimmer(buf_l, buf_r, bt + sb * BEAT, vel=0.045 * accent * (1.0 if rep == 0 else 1.25), pan=pan)
+
+            # Sparkling eighth-note harp/piano arpeggio
             for si, note in enumerate(arp):
-                st = bar_t + si * (BEAT * 0.5)
-                pan = -0.35 + (si / 7.0) * 0.70
-                add_felt_piano(buf_l, buf_r, st, note, BEAT * 1.4, vel=0.105 + (0.015 if si % 2 == 0 else 0.0), pan=pan)
+                st = bt + si * (BEAT * 0.5)
+                pan = -0.4 + (si / 7.0) * 0.8
+                add_bell_piano(buf_l, buf_r, st, note, BEAT * 0.9, vel=0.095, pan=pan)
 
-        phrase_t = base_bar * BAR
-        for b_off, midi, d_beats, vel in melody_a:
-            t0 = phrase_t + b_off * BEAT
-            add_felt_piano(buf_l, buf_r, t0, midi, d_beats * BEAT * 1.15, vel=vel, pan=0.14)
-            if rep == 1:
-                # Octave music-box shimmer in second phrase
-                add_music_box(buf_l, buf_r, t0 + 0.012, midi + 12, vel=vel * 0.42, pan=-0.22)
+        pt = base_bar * BAR
+        for b_off, midi, d_b, vel in melody:
+            t0 = pt + b_off * BEAT
+            add_bell_piano(buf_l, buf_r, t0, midi, d_b * BEAT * 1.1, vel=vel, pan=0.12)
+            add_celesta(buf_l, buf_r, t0 + 0.008, midi + 12, vel=vel * (0.48 if rep == 0 else 0.65), pan=-0.22)
 
-        for b_off, midi in sparkles:
-            t0 = phrase_t + b_off * BEAT
-            add_music_box(buf_l, buf_r, t0, midi, vel=0.075 if rep == 0 else 0.105, pan=0.32 if (int(b_off) % 2 == 0) else -0.32)
-
-    buf_l, buf_r = simple_reverb(buf_l, buf_r)
-
-    # Fold reverb tail seamlessly into beginning for click-free infinite looping
+    buf_l, buf_r = stereo_reverb(buf_l, buf_r)
     loop_l = buf_l[:N].copy()
     loop_r = buf_r[:N].copy()
     loop_l[:tail_n] += buf_l[N : N + tail_n]
     loop_r[:tail_n] += buf_r[N : N + tail_n]
 
-    # Soft normalize with gentle warm limiter
     peak = max(np.max(np.abs(loop_l)), np.max(np.abs(loop_r)), 1e-6)
-    gain = 0.84 / peak
-    loop_l = np.tanh(loop_l * gain * 1.05) * 0.90
-    loop_r = np.tanh(loop_r * gain * 1.05) * 0.90
+    gain = 0.86 / peak
+    loop_l = np.tanh(loop_l * gain * 1.06) * 0.90
+    loop_r = np.tanh(loop_r * gain * 1.06) * 0.90
 
     stereo = np.stack([loop_l, loop_r], axis=1)
     pcm16 = np.clip(stereo * 32767.0, -32768, 32767).astype(np.int16)
@@ -208,14 +252,13 @@ def build_bgm():
             wf.setframerate(SR)
             wf.writeframes(pcm16.tobytes())
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-        cmd = [
-            ffmpeg, "-y", "-i", str(wav_path),
-            "-codec:a", "libmp3lame", "-b:a", "96k",
-            "-ar", "44100",
-            str(OUT_MP3),
-        ]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"[OK] Generated seamless winter BGM: {OUT_MP3} ({OUT_MP3.stat().st_size / 1024:.1f} KB, {TOTAL_DUR:.1f}s)")
+        subprocess.run(
+            [ffmpeg, "-y", "-i", str(wav_path), "-codec:a", "libmp3lame", "-b:a", "96k", "-ar", "44100", str(OUT_MP3)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        print(f"[OK] Generated lively winter BGM: {OUT_MP3} ({OUT_MP3.stat().st_size / 1024:.1f} KB, {TOTAL_DUR:.1f}s)")
     finally:
         if wav_path.exists():
             wav_path.unlink()
