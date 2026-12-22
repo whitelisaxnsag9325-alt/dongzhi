@@ -11,7 +11,6 @@
   <meta property="og:image" content="./og-cover.jpg" />
   <meta property="og:type" content="website" />
   <link rel="icon" href="data:," />
-  <link rel="preload" href="./assets/CalligraphySC.woff2" as="font" type="font/woff2" crossorigin />
   <style>
     html, body {
       margin: 0;
@@ -132,17 +131,17 @@
       }
       setTimeout(function () {
         if (!window.__bootOk && msg) {
-          msg.textContent = '正在为你推开冬夜雪景，请稍候…';
+          msg.textContent = '正在连接加速节点，为你推开冬夜雪景…';
           msg.classList.add('show');
         }
-      }, 2400);
+      }, 2200);
       setTimeout(function () {
         if (!window.__bootOk && msg && retry) {
-          msg.textContent = '当前 5G 网络稍慢，可轻触重试或切换网络打开';
+          msg.textContent = '当前网络较慢，可轻触重试或切换网络打开';
           msg.classList.add('show');
           retry.classList.add('show');
         }
-      }, 14000);
+      }, 12000);
     })();
   </script>
   <script type="module" src="/src/main.js"></script>

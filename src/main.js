@@ -4,7 +4,7 @@ import gsap from 'gsap'
 import { LAYER_DEFS } from './layers.config.js'
 import { createCameraTour } from './camera.tour.js'
 import { createFrostedWindowGlass, createMeowTexture } from './window.glass.js'
-import { loadTextureWithMirrors, prefetchAudioBlob } from './cdn.js'
+import { loadTextureWithMirrors, loadFontWithMirrors, prefetchAudioBlob } from './cdn.js'
 import {
   warmSfx,
   preloadRealMeow,
@@ -258,10 +258,7 @@ soundBtn?.addEventListener('click', (e) => {
 
 // ---------- Main Ultra-Clean 60-FPS Cozy 2.5D Scene + 1/8-Res Frosted Blur ----------
 async function initScene() {
-  await Promise.race([
-    document.fonts?.load('400 48px CalligraphySC').catch(() => {}),
-    new Promise((r) => setTimeout(r, 800))
-  ])
+  await loadFontWithMirrors('CalligraphySC', './assets/CalligraphySC.woff2', 2400)
 
   const wrap = $('#canvas-wrap')
   const width = window.innerWidth
@@ -817,14 +814,21 @@ async function initScene() {
 }
 
 if (SHOULD_MOUNT) {
-  initScene().catch((err) => {
-    console.error(err)
-    const msg = $('#boot-msg')
-    const retry = $('#boot-retry')
-    if (msg) {
-      msg.textContent = '当前网络不稳定或浏览器未开启 WebGL，请轻触重试'
-      msg.classList.add('show')
-    }
-    if (retry) retry.classList.add('show')
-  })
+  const boot = () => {
+    initScene().catch((err) => {
+      console.error(err)
+      const msg = $('#boot-msg')
+      const retry = $('#boot-retry')
+      if (msg) {
+        msg.textContent = '当前网络不稳定或浏览器未开启 WebGL，请轻触重试'
+        msg.classList.add('show')
+      }
+      if (retry) retry.classList.add('show')
+    })
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true })
+  } else {
+    boot()
+  }
 }
