@@ -31,31 +31,81 @@ function mulberry32(seed) {
   }
 }
 
+function buildNoiseTable(seed, size = 128) {
+  const rand = mulberry32(seed)
+  const table = new Float32Array(size * size)
+  for (let i = 0; i < table.length; i++) table[i] = rand()
+  return { table, size, mask: size - 1 }
+}
+
+function sampleTileNoise(nt, x, y) {
+  const xi = Math.floor(x)
+  const yi = Math.floor(y)
+  const xf = x - xi
+  const yf = y - yi
+  const u = xf * xf * (3 - 2 * xf)
+  const v = yf * yf * (3 - 2 * yf)
+  const m = nt.mask
+  const s = nt.size
+  const x0 = xi & m
+  const x1 = (xi + 1) & m
+  const y0 = (yi & m) * s
+  const y1 = ((yi + 1) & m) * s
+  const t = nt.table
+  const n00 = t[y0 + x0]
+  const n10 = t[y0 + x1]
+  const n01 = t[y1 + x0]
+  const n11 = t[y1 + x1]
+  const nx0 = n00 + (n10 - n00) * u
+  const nx1 = n01 + (n11 - n01) * u
+  return nx0 + (nx1 - nx0) * v
+}
+
+function sampleFbm2D(nt, x, y, octaves = 3) {
+  let sum = 0
+  let amp = 0.5
+  let freq = 1.0
+  let norm = 0
+  for (let o = 0; o < octaves; o++) {
+    sum += sampleTileNoise(nt, x * freq + o * 17.3, y * freq + o * 31.7) * amp
+    norm += amp
+    amp *= 0.5
+    freq *= 2.04
+  }
+  return sum / norm
+}
+
+function smoothstep01(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)))
+  return t * t * (3 - 2 * t)
+}
+
 function paintFogMaskBase(ctx, w, h, seed) {
   const rand = mulberry32(seed)
   ctx.clearRect(0, 0, w, h)
 
-  const base = ctx.createRadialGradient(w * 0.56, h * 0.52, w * 0.1, w * 0.45, h * 0.5, w * 0.86)
-  base.addColorStop(0.0, 'rgba(255, 255, 255, 0.80)')
-  base.addColorStop(0.55, 'rgba(255, 255, 255, 0.90)')
-  base.addColorStop(1.0, 'rgba(255, 255, 255, 0.97)')
+  const base = ctx.createRadialGradient(w * 0.54, h * 0.48, w * 0.08, w * 0.46, h * 0.52, w * 0.90)
+  base.addColorStop(0.0, 'rgba(255, 255, 255, 0.82)')
+  base.addColorStop(0.55, 'rgba(255, 255, 255, 0.91)')
+  base.addColorStop(1.0, 'rgba(255, 255, 255, 0.98)')
   ctx.fillStyle = base
   ctx.fillRect(0, 0, w, h)
 
-  for (let i = 0; i < 40; i++) {
+  // Multi-scale misty condensation patches (organic uneven frost thickness)
+  for (let i = 0; i < 48; i++) {
     const cx = rand() * w
     const cy = rand() * h
-    const r = (0.07 + rand() * 0.22) * Math.max(w, h)
+    const r = (0.06 + rand() * 0.21) * Math.max(w, h)
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
-    if (rand() > 0.45) {
-      g.addColorStop(0, 'rgba(255, 255, 255, 0.15)')
+    if (rand() > 0.44) {
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.14)')
       g.addColorStop(1, 'rgba(255, 255, 255, 0)')
       ctx.fillStyle = g
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
     } else {
       ctx.save()
       ctx.globalCompositeOperation = 'destination-out'
-      g.addColorStop(0, 'rgba(0, 0, 0, 0.14)')
+      g.addColorStop(0, 'rgba(0, 0, 0, 0.13)')
       g.addColorStop(1, 'rgba(0, 0, 0, 0)')
       ctx.fillStyle = g
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
@@ -64,46 +114,294 @@ function paintFogMaskBase(ctx, w, h, seed) {
   }
 }
 
-function carveOrganicTreeClearing(ctx, w, h, isPortrait) {
+/**
+ * Draws one soft palm/sleeve wiping stroke onto a dedicated clear-strength canvas.
+ * Uses low per-stamp opacity + ultra-smooth quintic radial falloff so overlapping strokes
+ * stay velvety and natural instead of compressing into a hard-edged cliff.
+ */
+function paintHandWipeStroke(ctx, w, h, cfg, rand) {
+  const x0 = cfg.p0[0] * w
+  const y0 = cfg.p0[1] * h
+  const cx = cfg.pc[0] * w
+  const cy = cfg.pc[1] * h
+  const x1 = cfg.p1[0] * w
+  const y1 = cfg.p1[1] * h
+  const scaleRef = Math.min(w, h)
+  const rStart = cfg.r[0] * scaleRef
+  const rMid = cfg.r[1] * scaleRef
+  const rEnd = cfg.r[2] * scaleRef
+  const strength = cfg.strength ?? 0.16
+  const aspectY = cfg.aspectY ?? 0.72
+  const steps = cfg.steps ?? 28
+
   ctx.save()
-  ctx.globalCompositeOperation = 'destination-out'
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
+  ctx.globalCompositeOperation = cfg.sub ? 'destination-out' : 'source-over'
 
-  if (isPortrait) {
-    ctx.filter = 'blur(38px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.96)'
-    ctx.beginPath()
-    ctx.ellipse(w * 0.78, h * 0.54, w * 0.36, h * 0.24, -0.14, 0, Math.PI * 2)
-    ctx.fill()
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const inv = 1 - t
+    const px = inv * inv * x0 + 2 * inv * t * cx + t * t * x1
+    const py = inv * inv * y0 + 2 * inv * t * cy + t * t * y1
+    const tx = 2 * inv * (cx - x0) + 2 * t * (x1 - cx)
+    const ty = 2 * inv * (cy - y0) + 2 * t * (y1 - cy)
+    const ang = Math.atan2(ty, tx) + (rand() - 0.5) * 0.22
 
-    ctx.filter = 'blur(42px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.62)'
-    ctx.beginPath()
-    ctx.ellipse(w * 0.34, h * 0.67, w * 0.26, h * 0.11, -0.06, 0, Math.PI * 2)
-    ctx.fill()
-  } else {
-    ctx.filter = 'blur(44px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.97)'
-    ctx.beginPath()
-    ctx.ellipse(w * 0.72, h * 0.54, w * 0.28, h * 0.44, -0.12, 0, Math.PI * 2)
-    ctx.fill()
+    const baseR =
+      t < 0.5
+        ? rStart + (rMid - rStart) * (t * 2)
+        : rMid + (rEnd - rMid) * ((t - 0.5) * 2)
+    const jitter = 0.86 + 0.28 * Math.sin(t * Math.PI * 2.8 + rand() * 1.6)
+    const rx = Math.max(10, baseR * jitter)
+    const ry = Math.max(8, rx * (aspectY + (rand() - 0.5) * 0.16))
 
-    ctx.filter = 'blur(48px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.74)'
-    ctx.beginPath()
-    ctx.ellipse(w * 0.58, h * 0.78, w * 0.28, h * 0.20, -0.05, 0, Math.PI * 2)
-    ctx.fill()
+    const perp = (rand() - 0.5) * baseR * 0.14
+    const ox = px - Math.sin(ang) * perp
+    const oy = py + Math.cos(ang) * perp
 
-    ctx.filter = 'blur(40px)'
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.58)'
+    const endFade = Math.sin(Math.min(1, Math.max(0, t)) * Math.PI)
+    const alpha = strength * (0.30 + 0.70 * Math.pow(endFade, 0.65))
+
+    ctx.save()
+    ctx.translate(ox, oy)
+    ctx.rotate(ang)
+    ctx.scale(1, ry / rx)
+    const grad = ctx.createRadialGradient(0, 0, rx * 0.04, 0, 0, rx)
+    const col = cfg.sub ? '0, 0, 0' : '255, 255, 255'
+    grad.addColorStop(0.0, `rgba(${col}, ${alpha.toFixed(3)})`)
+    grad.addColorStop(0.28, `rgba(${col}, ${(alpha * 0.72).toFixed(3)})`)
+    grad.addColorStop(0.55, `rgba(${col}, ${(alpha * 0.34).toFixed(3)})`)
+    grad.addColorStop(0.80, `rgba(${col}, ${(alpha * 0.09).toFixed(3)})`)
+    grad.addColorStop(1.0, `rgba(${col}, 0)`)
+    ctx.fillStyle = grad
     ctx.beginPath()
-    ctx.ellipse(w * 0.34, h * 0.79, w * 0.15, h * 0.14, 0, 0, Math.PI * 2)
+    ctx.arc(0, 0, rx, 0, Math.PI * 2)
     ctx.fill()
+    ctx.restore()
   }
 
-  ctx.filter = 'none'
   ctx.restore()
+}
+
+/**
+ * Combines a hand-wiped clearing strength field onto the base fog canvas using true 2D
+ * domain-warped UV displacement (multi-octave FBM) + directional hand-smudge mist streaks.
+ * This organically bends every border into billowing condensation waves with zero geometric
+ * ovals, zero straight diagonal cuts, zero stray floating blobs, and 0ms per-frame GPU cost.
+ */
+function applyDomainWarpedClearing(baseCtx, clearCanvas, w, h, isPortrait, seed) {
+  const ntWarpX = buildNoiseTable(seed ^ 0x51a3c9, 128)
+  const ntWarpY = buildNoiseTable(seed ^ 0x8f24d1, 128)
+  const ntDetail = buildNoiseTable(seed ^ 0x9e3779, 128)
+
+  // Compute low-res displacement & texture grids (1/4 res) for ultra-fast mobile init (<8ms)
+  const nw = Math.max(64, Math.ceil(w / 4))
+  const nh = Math.max(64, Math.ceil(h / 4))
+  const dispX = new Float32Array(nw * nh)
+  const dispY = new Float32Array(nw * nh)
+  const mistMod = new Float32Array(nw * nh)
+
+  const swipeAngle = isPortrait ? -0.34 : -0.46
+  const cosA = Math.cos(swipeAngle)
+  const sinA = Math.sin(swipeAngle)
+  const aspect = w / h
+
+  // Generous macro displacement amplitude (in pixels) to melt away any geometric regularity
+  const maxDispPx = Math.min(w, h) * (isPortrait ? 0.135 : 0.145)
+
+  for (let ny = 0; ny < nh; ny++) {
+    const v = ny / (nh - 1)
+    const rowOff = ny * nw
+    for (let nx = 0; nx < nw; nx++) {
+      const u = nx / (nw - 1)
+      const ux = u * aspect
+
+      // Protect calligraphy lettering region from clearing bleed
+      let textGuard = 1.0
+      if (isPortrait) {
+        const tx = 1.0 - smoothstep01(0.66, 0.84, u)
+        const ty = 1.0 - smoothstep01(0.28, 0.38, v)
+        textGuard = 1.0 - 0.82 * tx * ty
+      } else {
+        const tx = 1.0 - smoothstep01(0.42, 0.54, u)
+        const ty = 1.0 - smoothstep01(0.39, 0.50, v)
+        textGuard = 1.0 - 0.82 * tx * ty
+      }
+
+      // Two-scale domain warp: large organic cloud billows + medium condensation ripples
+      const wxMacro = sampleFbm2D(ntWarpX, ux * 2.6 + 3.1, v * 2.6 + 1.4, 3) - 0.5
+      const wyMacro = sampleFbm2D(ntWarpY, ux * 2.6 + 9.7, v * 2.6 + 6.3, 3) - 0.5
+      const wxMid = sampleFbm2D(ntDetail, ux * 7.2 + 1.9, v * 7.2 + 8.2, 2) - 0.5
+      const wyMid = sampleFbm2D(ntDetail, ux * 7.2 + 14.5, v * 7.2 + 2.7, 2) - 0.5
+
+      dispX[rowOff + nx] = (wxMacro * 0.78 + wxMid * 0.28) * maxDispPx * (0.35 + 0.65 * textGuard)
+      dispY[rowOff + nx] = (wyMacro * 0.78 + wyMid * 0.28) * maxDispPx * (0.35 + 0.65 * textGuard)
+
+      // Directional palm-swipe mist wisps & fine frost mottled transition
+      const rx = ux * cosA - v * sinA
+      const ry = ux * sinA + v * cosA
+      const streak = sampleFbm2D(ntDetail, rx * 2.8 + 4.3, ry * 17.5 + 3.9, 2) - 0.5
+      const mottle = sampleFbm2D(ntWarpX, ux * 9.5 + 5.2, v * 9.5 + 11.1, 2) - 0.5
+      mistMod[rowOff + nx] = (streak * 0.62 + mottle * 0.45) * textGuard
+    }
+  }
+
+  const baseImg = baseCtx.getImageData(0, 0, w, h)
+  const baseData = baseImg.data
+  const clearData = clearCanvas.getContext('2d').getImageData(0, 0, w, h).data
+
+  const scaleX = (nw - 1) / Math.max(1, w - 1)
+  const scaleY = (nh - 1) / Math.max(1, h - 1)
+  const maxX = w - 1
+  const maxY = h - 1
+
+  for (let y = 0; y < h; y++) {
+    const fy = y * scaleY
+    const gy0 = Math.floor(fy)
+    const gy1 = Math.min(nh - 1, gy0 + 1)
+    const wy = fy - gy0
+    const row0 = gy0 * nw
+    const row1 = gy1 * nw
+    const pRow = y * w * 4
+    const vNorm = y / maxY
+
+    for (let x = 0; x < w; x++) {
+      const fx = x * scaleX
+      const gx0 = Math.floor(fx)
+      const gx1 = Math.min(nw - 1, gx0 + 1)
+      const wx = fx - gx0
+
+      const i00 = row0 + gx0
+      const i10 = row0 + gx1
+      const i01 = row1 + gx0
+      const i11 = row1 + gx1
+
+      const dxTop = dispX[i00] + (dispX[i10] - dispX[i00]) * wx
+      const dxBot = dispX[i01] + (dispX[i11] - dispX[i01]) * wx
+      const dx = dxTop + (dxBot - dxTop) * wy
+
+      const dyTop = dispY[i00] + (dispY[i10] - dispY[i00]) * wx
+      const dyBot = dispY[i01] + (dispY[i11] - dispY[i01]) * wx
+      const dy = dyTop + (dyBot - dyTop) * wy
+
+      const mTop = mistMod[i00] + (mistMod[i10] - mistMod[i00]) * wx
+      const mBot = mistMod[i01] + (mistMod[i11] - mistMod[i01]) * wx
+      const mVal = mTop + (mBot - mTop) * wy
+
+      // Bilinear sample of the hand-wiped clearing field at the domain-warped coordinate
+      const sx = Math.max(0, Math.min(maxX, x + dx))
+      const sy = Math.max(0, Math.min(maxY, y + dy))
+      const sx0 = Math.floor(sx)
+      const sy0 = Math.floor(sy)
+      const sx1 = Math.min(maxX, sx0 + 1)
+      const sy1 = Math.min(maxY, sy0 + 1)
+      const swx = sx - sx0
+      const swy = sy - sy0
+
+      const c00 = clearData[(sy0 * w + sx0) * 4 + 3]
+      const c10 = clearData[(sy0 * w + sx1) * 4 + 3]
+      const c01 = clearData[(sy1 * w + sx0) * 4 + 3]
+      const c11 = clearData[(sy1 * w + sx1) * 4 + 3]
+      const cTop = c00 + (c10 - c00) * swx
+      const cBot = c01 + (c11 - c01) * swx
+      let clearVal = (cTop + (cBot - cTop) * swy) / 255
+
+      // Extra gentle lettering-zone shield so "大如年" / "岁岁常欢愉" always sit on rich frosted glass
+      const uNorm = x / maxX
+      if (isPortrait) {
+        const shield = (1.0 - smoothstep01(0.60, 0.78, uNorm)) * (1.0 - smoothstep01(0.28, 0.37, vNorm))
+        clearVal *= 1.0 - 0.88 * shield
+      } else {
+        const shield = (1.0 - smoothstep01(0.41, 0.52, uNorm)) * (1.0 - smoothstep01(0.38, 0.49, vNorm))
+        clearVal *= 1.0 - 0.88 * shield
+      }
+
+      if (clearVal <= 0.002) continue
+
+      // Add subtle directional hand-smudge mist streaks across the semi-transparent transition zone
+      const rimFactor = smoothstep01(0.04, 0.34, clearVal) * (1.0 - smoothstep01(0.68, 0.96, clearVal))
+      const shapedClear = Math.max(0, Math.min(1, clearVal + mVal * rimFactor * 0.48))
+
+      // Smooth S-curve keeps tree core crystal clear while preserving a wide velvety mist fade
+      const finalClear = smoothstep01(0.04, 0.86, shapedClear)
+
+      const aIdx = pRow + x * 4 + 3
+      const baseA = baseData[aIdx] / 255
+      const nextA = baseA * (1.0 - finalClear)
+      baseData[aIdx] = Math.max(0, Math.min(255, Math.round(nextA * 255)))
+    }
+  }
+
+  baseCtx.putImageData(baseImg, 0, 0)
+}
+
+function carveOrganicTreeClearing(ctx, w, h, isPortrait, seed) {
+  const rand = mulberry32(seed ^ 0x202612)
+
+  // Build soft hand-wiped clearing strength field on an offscreen canvas first
+  const clearCanvas = document.createElement('canvas')
+  clearCanvas.width = w
+  clearCanvas.height = h
+  const cctx = clearCanvas.getContext('2d')
+
+  if (isPortrait) {
+    // Portrait 9:16 — natural relaxed horizontal/S-curve palm swipes (NO straight diagonal line,
+    // NO geometric oval, clean separation from "大如年 / 岁岁常欢愉" above!)
+    const strokes = [
+      // 1. Soft focused swipe opening the glowing star crown & upper pine tip (keeps distance from text)
+      { p0: [0.69, 0.44], pc: [0.76, 0.35], p1: [0.81, 0.29], r: [0.22, 0.17, 0.12], strength: 0.21, aspectY: 0.72 },
+      // 2. Casual S-wave wrist pass across mid-upper tree boughs (creates organic left undulation)
+      { p0: [0.92, 0.43], pc: [0.74, 0.47], p1: [0.56, 0.50], r: [0.22, 0.24, 0.16], strength: 0.19, aspectY: 0.66 },
+      // 3. Broad relaxed swipe across mid-lower pine canopy & glowing fairy lights, curving past far lamp
+      { p0: [0.47, 0.56], pc: [0.72, 0.58], p1: [0.96, 0.55], r: [0.21, 0.27, 0.23], strength: 0.21, aspectY: 0.72 },
+      // 4. Return palm pass sweeping tree base snow mound & warm berries
+      { p0: [0.96, 0.68], pc: [0.74, 0.70], p1: [0.51, 0.67], r: [0.22, 0.25, 0.19], strength: 0.20, aspectY: 0.66 },
+      // 5. Gentle side-bridge wiping from lower tree across far streetlamp to the red-scarf kittens
+      { p0: [0.60, 0.65], pc: [0.42, 0.65], p1: [0.20, 0.67], r: [0.16, 0.18, 0.15], strength: 0.16, aspectY: 0.68 },
+      // 6. Warm playful fingertip/palm curve unveiling kittens, tangyuan steam & "喵~"
+      { p0: [0.13, 0.68], pc: [0.28, 0.63], p1: [0.45, 0.60], r: [0.14, 0.17, 0.13], strength: 0.17, aspectY: 0.70 },
+      // 7. Soft ambient feathering around mid-right so outer edges melt gradually into frosted mist
+      { p0: [0.64, 0.52], pc: [0.80, 0.60], p1: [0.91, 0.71], r: [0.24, 0.28, 0.22], strength: 0.13, aspectY: 0.78 }
+    ]
+    for (const s of strokes) paintHandWipeStroke(cctx, w, h, s, rand)
+
+    // Subtle organic mist indentations (gentle bays, never hard cuts or floating blobs)
+    const indents = [
+      { p0: [0.48, 0.41], pc: [0.57, 0.44], p1: [0.63, 0.42], r: [0.10, 0.12, 0.09], strength: 0.14, aspectY: 0.65, sub: true, steps: 18 },
+      { p0: [0.36, 0.75], pc: [0.54, 0.77], p1: [0.72, 0.79], r: [0.11, 0.13, 0.10], strength: 0.12, aspectY: 0.55, sub: true, steps: 18 }
+    ]
+    for (const d of indents) paintHandWipeStroke(cctx, w, h, d, rand)
+  } else {
+    // Landscape 16:9 — loose natural hand-wipe sweeps hugging the conical spruce & kittens
+    const strokes = [
+      // 1. Organic curving swipe rising through the mid-tree up to the golden star (not a straight cut!)
+      { p0: [0.57, 0.58], pc: [0.62, 0.37], p1: [0.62, 0.17], r: [0.23, 0.18, 0.12], strength: 0.21, aspectY: 0.70 },
+      // 2. Casual asymmetric pass across mid-upper boughs (kept tighter on right to avoid a round dome)
+      { p0: [0.51, 0.47], pc: [0.62, 0.43], p1: [0.71, 0.39], r: [0.16, 0.21, 0.14], strength: 0.18, aspectY: 0.64 },
+      // 3. Relaxed sweeping return pass across lower-mid wide snow boughs & glowing fairy lights
+      { p0: [0.75, 0.59], pc: [0.62, 0.62], p1: [0.47, 0.66], r: [0.19, 0.27, 0.20], strength: 0.20, aspectY: 0.66 },
+      // 4. Broad base sweep unveiling lower pine skirt, red berries & warm snow mound (trailing loosely right)
+      { p0: [0.46, 0.77], pc: [0.64, 0.79], p1: [0.81, 0.72], r: [0.20, 0.26, 0.17], strength: 0.20, aspectY: 0.62 },
+      // 5. Diagonal wrist-flick tail sweeping softly down-right along lower snowy horizon (breaks symmetry!)
+      { p0: [0.67, 0.64], pc: [0.78, 0.68], p1: [0.87, 0.76], r: [0.16, 0.17, 0.10], strength: 0.13, aspectY: 0.58 },
+      // 6. Natural connecting hand swipe brushing past the far warm streetlamp down toward the kittens
+      { p0: [0.54, 0.74], pc: [0.45, 0.75], p1: [0.33, 0.79], r: [0.17, 0.18, 0.15], strength: 0.17, aspectY: 0.68 },
+      // 7. Gentle curved palm wipe unveiling the two smiling kittens, tangyuan bowl & warm snow glow
+      { p0: [0.30, 0.81], pc: [0.40, 0.76], p1: [0.49, 0.68], r: [0.14, 0.18, 0.14], strength: 0.17, aspectY: 0.68 },
+      // 8. Soft light brush around the far lantern head so it glows warmly & crisply like portrait mode
+      { p0: [0.46, 0.70], pc: [0.485, 0.60], p1: [0.535, 0.51], r: [0.11, 0.14, 0.11], strength: 0.17, aspectY: 0.64 }
+    ]
+    for (const s of strokes) paintHandWipeStroke(cctx, w, h, s, rand)
+
+    // Soft organic mist plumes drifting gently inward on upper-left & mid-right to break any round arch
+    const indents = [
+      { p0: [0.46, 0.32], pc: [0.53, 0.35], p1: [0.56, 0.38], r: [0.11, 0.12, 0.09], strength: 0.13, aspectY: 0.68, sub: true, steps: 18 },
+      { p0: [0.70, 0.26], pc: [0.75, 0.36], p1: [0.80, 0.46], r: [0.12, 0.14, 0.11], strength: 0.15, aspectY: 0.62, sub: true, steps: 18 },
+      { p0: [0.77, 0.47], pc: [0.83, 0.51], p1: [0.88, 0.55], r: [0.11, 0.13, 0.10], strength: 0.14, aspectY: 0.60, sub: true, steps: 16 }
+    ]
+    for (const d of indents) paintHandWipeStroke(cctx, w, h, d, rand)
+  }
+
+  applyDomainWarpedClearing(ctx, clearCanvas, w, h, isPortrait, seed)
 }
 
 function carveCleanFingerText(ctx, text, x, y, fontSize, tiltRad = -0.05) {
@@ -199,8 +497,10 @@ export function paintFogMask(canvas, mode, isPortrait = false) {
   canvas.height = h
   const ctx = canvas.getContext('2d')
 
-  paintFogMaskBase(ctx, w, h, mode === 'opening' ? 20261221 : 20261222)
-  carveOrganicTreeClearing(ctx, w, h, isPortrait)
+  const baseSeed = mode === 'opening' ? 20261221 : 20261222
+  paintFogMaskBase(ctx, w, h, baseSeed)
+  // Keep the same hand-wiped clearing shape across opening & finale so it feels like the same real pane of glass
+  carveOrganicTreeClearing(ctx, w, h, isPortrait, 20261221)
 
   if (isPortrait) {
     if (mode === 'opening') {
