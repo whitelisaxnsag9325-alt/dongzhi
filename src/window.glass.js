@@ -15,9 +15,11 @@ import * as THREE from 'three'
 const HAND_FONT = '"CalligraphySC", "Kaiti SC", "STKaiti", "PingFang SC", cursive, serif'
 
 export const DEFAULT_BLESSING = {
+  recipient: 'To 逢宝',
   open: '冬至大如年',
   main: '人间小团圆',
-  sub: '岁岁常欢愉'
+  sub: '岁岁常欢愉',
+  signature: '—— 爱你的宝宝'
 }
 
 function mulberry32(seed) {
@@ -415,15 +417,36 @@ function carveCleanFingerText(ctx, text, x, y, fontSize, tiltRad = -0.05) {
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
 
-  ctx.filter = 'blur(4.5px)'
+  // Warm the frost just around each line. Red minus green stores this soft
+  // highlight without changing the underlying fog coverage.
+  ctx.save()
+  ctx.globalCompositeOperation = 'source-atop'
+  ctx.scale(ctx.measureText(text).width * 0.74, fontSize * 1.08)
+  const highlight = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+  highlight.addColorStop(0, 'rgba(255, 0, 0, 0.32)')
+  highlight.addColorStop(0.58, 'rgba(255, 0, 0, 0.23)')
+  highlight.addColorStop(1, 'rgba(255, 0, 0, 0)')
+  ctx.fillStyle = highlight
+  ctx.fillRect(-1, -1, 2, 2)
+  ctx.restore()
+
+  // Keep the counters in the smaller dedication as clear as the main lettering.
+  const softness = Math.min(1, fontSize / 74)
+  ctx.filter = `blur(${4.5 * softness}px)`
   ctx.fillStyle = 'rgba(0, 0, 0, 0.65)'
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)'
-  ctx.lineWidth = Math.max(4, fontSize * 0.055)
+  ctx.lineWidth = fontSize * 0.055
   ctx.strokeText(text, 0, 0)
   ctx.fillText(text, 0, 0)
 
-  ctx.filter = 'blur(1.2px)'
+  ctx.filter = `blur(${1.2 * softness}px)`
   ctx.fillStyle = 'rgba(0, 0, 0, 0.96)'
+  ctx.fillText(text, 0, 0)
+
+  // The mask is white fog. Pack a translucent dark core in the same texture
+  // so the lantern and star cannot wash out the handwriting on wider screens.
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.fillStyle = fontSize < 74 ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.52)'
   ctx.fillText(text, 0, 0)
 
   ctx.filter = 'none'
@@ -504,19 +527,21 @@ export function paintFogMask(canvas, mode, isPortrait = false) {
 
   if (isPortrait) {
     if (mode === 'opening') {
-      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.35, h * 0.20, 114, -0.065)
-      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.54, h * 0.292, 104, -0.03)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.recipient, w * 0.27, h * 0.13, 54, -0.07)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.35, h * 0.213, 114, -0.065)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.49, h * 0.301, 100, -0.03)
       carveSubtleDroplets(ctx, [
-        { x: w * 0.28, y: h * 0.24, len: h * 0.048, w: 4.5, dx: -1 },
-        { x: w * 0.67, y: h * 0.326, len: h * 0.055, w: 4.2, dx: 1 }
+        { x: w * 0.28, y: h * 0.253, len: h * 0.048, w: 4.5, dx: -1 },
+        { x: w * 0.62, y: h * 0.335, len: h * 0.055, w: 4.2, dx: 1 }
       ])
     } else {
-      carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.45, h * 0.20, 96, -0.045)
-      carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.45, h * 0.282, 74, -0.022)
-      carveDelicateHeart(ctx, w * 0.78, h * 0.16, 18, 0.16)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.45, h * 0.177, 96, -0.045)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.425, h * 0.251, 74, -0.022)
+      carveCleanFingerText(ctx, DEFAULT_BLESSING.signature, w * 0.47, h * 0.314, 46, -0.045)
+      carveDelicateHeart(ctx, w * 0.78, h * 0.14, 18, 0.16)
       carveSubtleDroplets(ctx, [
-        { x: w * 0.29, y: h * 0.24, len: h * 0.052, w: 4.4, dx: -1 },
-        { x: w * 0.62, y: h * 0.318, len: h * 0.045, w: 4.0, dx: 1 }
+        { x: w * 0.235, y: h * 0.207, len: h * 0.029, w: 4.4, dx: -1 },
+        { x: w * 0.59, y: h * 0.33, len: h * 0.038, w: 3.5, dx: 1 }
       ])
     }
     return
@@ -524,19 +549,21 @@ export function paintFogMask(canvas, mode, isPortrait = false) {
 
   // Landscape 16:9
   if (mode === 'opening') {
-    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.23, h * 0.24, 114, -0.065)
-    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.335, h * 0.378, 102, -0.03)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.recipient, w * 0.185, h * 0.145, 52, -0.07)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(0, 2), w * 0.23, h * 0.27, 114, -0.065)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.open.slice(2), w * 0.325, h * 0.399, 98, -0.03)
     carveSubtleDroplets(ctx, [
-      { x: w * 0.185, y: h * 0.295, len: h * 0.072, w: 4.4, dx: -1 },
-      { x: w * 0.425, y: h * 0.42, len: h * 0.075, w: 4.2, dx: 1 }
+      { x: w * 0.185, y: h * 0.325, len: h * 0.072, w: 4.4, dx: -1 },
+      { x: w * 0.425, y: h * 0.45, len: h * 0.075, w: 4.2, dx: 1 }
     ])
   } else {
-    carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.285, h * 0.242, 96, -0.048)
-    carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.31, h * 0.372, 74, -0.022)
-    carveDelicateHeart(ctx, w * 0.485, h * 0.165, 18, 0.16)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.main, w * 0.285, h * 0.208, 94, -0.048)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.sub, w * 0.298, h * 0.319, 71, -0.022)
+    carveCleanFingerText(ctx, DEFAULT_BLESSING.signature, w * 0.328, h * 0.415, 44, -0.045)
+    carveDelicateHeart(ctx, w * 0.485, h * 0.15, 18, 0.16)
     carveSubtleDroplets(ctx, [
-      { x: w * 0.175, y: h * 0.292, len: h * 0.075, w: 4.4, dx: -1 },
-      { x: w * 0.415, y: h * 0.415, len: h * 0.062, w: 4.0, dx: 1 }
+      { x: w * 0.175, y: h * 0.25, len: h * 0.055, w: 4.4, dx: -1 },
+      { x: w * 0.415, y: h * 0.445, len: h * 0.062, w: 3.5, dx: 1 }
     ])
   }
 }
@@ -682,9 +709,11 @@ export function createFrostedWindowGlass() {
       }
 
       void main() {
-        float baseMask = texture2D(uBaseMask, vUv).a;
+        vec4 base = texture2D(uBaseMask, vUv);
         float userWipe = texture2D(uWipeMask, vUv).a * uWipeEnable;
-        float mask = baseMask * (1.0 - userWipe);
+        float remaining = base.a * (1.0 - userWipe);
+        float mask = remaining * base.r;
+        float lettering = remaining * (1.0 - base.r);
 
         vec3 wetData = texture2D(uWetMap, vUv).rgb * uWipeEnable;
         float wetRimMask = wetData.r;
@@ -693,7 +722,7 @@ export function createFrostedWindowGlass() {
 
         float fog = smoothstep(0.025, 0.92, mask);
         float dropletAlpha = clamp(beadHighlight * 0.72 + wetRimMask * 0.22 * (1.0 - fog), 0.0, 0.78);
-        float finalAlpha = max(fog, dropletAlpha) * uOpacity;
+        float finalAlpha = max(max(fog, dropletAlpha), lettering) * uOpacity;
         if (finalAlpha < 0.004) discard;
 
         vec2 sUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
@@ -733,7 +762,9 @@ export function createFrostedWindowGlass() {
         float sweep = exp(-pow((diag - uSheen) / 0.16, 2.0)) * 0.095;
         frostedCol += vec3(0.86, 0.93, 1.0) * sweep * max(fog, wetSheen * 0.5);
 
-        gl_FragColor = vec4(frostedCol, finalAlpha);
+        frostedCol = mix(frostedCol, vec3(0.83, 0.89, 0.95), (base.r - base.g) * fog);
+        vec3 ink = vec3(0.035, 0.085, 0.19);
+        gl_FragColor = vec4(mix(frostedCol, ink, lettering), finalAlpha);
       }
     `
   })

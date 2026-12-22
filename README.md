@@ -1,23 +1,31 @@
-# 冬至安康 · 2.5D 空间手绘雪夜祝福
+# 冬至大如年 · 雪夜雾窗
 
-基于 Three.js + GSAP 复刻 Mental Canvas 质感的 2.5D 立体手绘冬至祝福页，专为微信 / 手机 9:16 竖屏与国内 5G 弱网环境深度优化。
+[打开冬至祝福](https://whitelisaxnsag9325-alt.github.io/dongzhi/)
 
-## 在线访问
-- **默认祝福页**：`https://whitelisaxnsag9325-alt.github.io/dongzhi/`
-- **定制专属祝福链接（一人一链接）**：
-  `https://whitelisaxnsag9325-alt.github.io/dongzhi/?main=冬至安康&sub=长夜有灯，岁寒有你&from=你的名字&open=冬至快乐`
+原网址直接显示给逢宝的祝福。所有访客看到同一份内容，无需附加参数。浏览器标题和分享标题沿用原版。
 
-## 核心特性
-1. **Mental Canvas 2.5D 手绘空间层次**：7 张统一画风的厚涂粉彩/水粉分层素材（深蓝雪夜电线杆、双层覆雪红梅树、复古暖光路灯、纯黑底 `AdditiveBlending` 柔光锥、围巾小奶牛猫 + 热气腾腾冬至汤圆、暖金/月光双色积雪坡）+ `UnrealBloomPass` 柔光辉光 + 3D 飘雪与环树星尘。
-2. **14 秒 4 段丝滑书签运镜 + 自由 3D 漫游**：开篇侧景 → 树冠仰拍 → 暖灯小猫与“喵~”特写 → 全景拉远揭晓高空冬至祝福大字；播完后支持自由拖拽环顾与双指/滚轮缩放，并可随时重播或在线定制并一键复制专属链接。
-3. **防国内 5G / 微信打不开全链路优化**：
-   - JS 主包/CSS/Three.js/GSAP 入口采用同源 + `fastly.jsdelivr.net` / `gcore.jsdelivr.net` / `jsd.onmicrosoft.cn` 多源 CDN 竞速；
-   - 所有 2.5D 分层素材均为高压缩透明 WebP（总计 ~670 KB）并走四源 CDN 竞速；
-   - 背景音乐 `bgm_winter.mp3` 采用 `preload="none"` 零首屏阻塞，首屏后四源 CDN 竞速拉取为内存 Blob 零卡顿循环播放；
-   - 自托管华文行楷子集 WOFF2 字体（116 KB），不依赖海外字体 CDN；
-   - 内联启动守护脚本（2.6s 提示、14s 一键破缓存重试）。
+| 场景 | 雾窗上的字 |
+| --- | --- |
+| 开场与重播 | 左上写「To 逢宝」，下方错行写「冬至」「大如年」 |
+| 镜头回到窗前 | 「人间小团圆」「岁岁常欢愉」，右下落款「—— 爱你的宝宝」 |
 
-## 本地开发与一键更新部署
-- 本地预览：`npm run dev`
-- 打包构建（输出至 `docs/`）：`npm run build`
-- 一键构建并推送上线：双击 `一键更新部署.bat`
+轻触开场按钮，镜头穿过玻璃，经过暖树、路灯和围着红围巾的小猫。回到窗前后可以擦开雾气，停手约 3 秒开始回雾。轻点小猫可触发猫叫和爱心。点「重播」会回到第一扇窗。
+
+## 维护文案和画面
+
+- 在 [src/window.glass.js](src/window.glass.js) 的 `DEFAULT_BLESSING` 中修改称呼、正文与落款。`paintFogMask` 分别处理横竖屏排版。`To` 首字母大写，落款用两个连续的中文破折号和一个空格。
+- 文字与水滴绘制在基础雾窗贴图上。着色器复用贴图颜色通道，在笔画周围提亮薄雾，让小字在树灯旁也能看清。擦痕使用独立贴图，回雾后恢复原字。
+- 字体使用本地 `public/assets/CalligraphySC.woff2`。更改文案后请检查字形覆盖和横竖屏留白，尤其是树顶星光和路灯附近。
+- [src/camera.tour.js](src/camera.tour.js) 控制镜头和重播节奏。[src/main.js](src/main.js) 负责场景、交互和声音。修改分享标题或描述时查看 [index.html](index.html)。
+
+## 本地开发和发布
+
+需安装 Node.js、npm 和 Python 3。首次在仓库根目录运行 `npm ci` 安装依赖。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 在本地调试源代码 |
+| `npm run build` | Vite 构建到 `docs/`，随后由 `scripts/post_build_cdn.py` 内联 CSS，配置资源多源加载并生成托管文件 |
+| `npm run preview` | 预览构建结果。打开根路径查看开场，加 `?shot=4` 可直接检查落款 |
+
+发布使用此仓库 `main` 分支的 `/docs` 目录。Windows 提供 `一键更新部署.bat`，运行前先检查工作区，因为脚本会暂存所有变更。发布后核对远端提交及线上 HTML 的入口脚本文件名，再用原网址检查开场、结尾、擦雾和重播。
